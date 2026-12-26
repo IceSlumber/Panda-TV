@@ -60,11 +60,12 @@ https://example.org/live.m3u8
 
 未声明回看方式的部分内蒙古移动 PLTV 频道会自动匹配 `playseek={startCN}-{endCN}`。不会在导入时逐台试播。匹配成功不代表服务商保存了整整七天的录像。
 
-运行纯 Java 的回看规则测试，无需连接设备。
+运行纯 Java 的回看规则和缓冲策略测试，无需连接设备。
 
 ```powershell
-javac -encoding UTF-8 -d build/replayTests src/main/java/tv/lanbo/Playlist.java TestReplay.java
+javac -encoding UTF-8 -d build/replayTests src/main/java/tv/lanbo/Playlist.java src/main/java/tv/lanbo/BufferPolicy.java TestReplay.java TestBufferPolicy.java
 java -ea -cp build/replayTests tv.lanbo.TestReplay
+java -ea -cp build/replayTests tv.lanbo.TestBufferPolicy
 ```
 
 ## 发布检查

@@ -304,7 +304,7 @@ async function send(op='status',value='',extra={}){
  clearTimeout(timer);const current=++seq;
  const requestId=write?Date.now().toString(36)+'-'+Math.random().toString(36).slice(2):'';
  try{
-  const payload={op,value,channelKey:state?.channelKey,...extra,instance:state?.instance,requestId};
+  const payload={op,value,listVersion:write?undefined:state?.listVersion,channelKey:state?.channelKey,...extra,instance:state?.instance,requestId};
   let s=await request(JSON.stringify(payload),write);
   if(s.restart&&current===seq){
    const fresh=await request('{"op":"status"}',false);
@@ -316,6 +316,9 @@ async function send(op='status',value='',extra={}){
    }else{queue.length=0;toast(s.error);op='status';s=fresh}
   }
   if(current!==seq)return;
+  if(!s.error&&!s.channels&&state&&s.instance===state.instance&&s.listVersion===state.listVersion){
+   s.channels=state.channels;s.epg=state.epg
+  }
   if(!s.error&&!Array.isArray(s.channels))throw Error();
   failures=0;poll(s.guide?.busy||s.loading||s.stage==='缓冲中'?1100:6500);
   if(s.error){queue.length=0;toast(s.error);poll(0);return}
@@ -353,7 +356,7 @@ async function send(op='status',value='',extra={}){
   $('localHint').textContent=follow?'当前使用全局比例，点选后将单独记忆':'仅此频道使用 '+labels[s.localAspect];
   [...$('local').children].forEach((b,i)=>{let active=i===(follow?s.aspect:s.localAspect);b.classList.toggle('chosen',active);b.setAttribute('aria-pressed',String(active));b.disabled=!s.channelKey});
   [...$('ratios').children].forEach((b,i)=>{b.classList.toggle('chosen',i===s.aspect);b.setAttribute('aria-pressed',String(i===s.aspect))});
-  let redraw=!state||state.pos!==s.pos||JSON.stringify(state.epg)!==JSON.stringify(s.epg)||JSON.stringify(state.channels)!==JSON.stringify(s.channels);state=s;if(redraw)draw()
+  let redraw=!state||state.pos!==s.pos||state.listVersion!==s.listVersion||state.instance!==s.instance;state=s;if(redraw)draw()
  }catch(e){
   if(current!==seq)return;
   failures++;queue.length=0;

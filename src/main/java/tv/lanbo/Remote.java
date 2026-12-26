@@ -145,7 +145,16 @@ final class Remote {
    app.runOnUiThread(read);reply(s,"200 OK","application/json",read.get(4,TimeUnit.SECONDS).getBytes("UTF-8"));return;
   }
   if("status".equals(req.optString("op"))){
-   reply(s,"200 OK","application/json",snapshot());return;
+   if(req.has("listVersion")&&instance.equals(req.optString("instance"))){
+    FutureTask<byte[]> delta=new FutureTask<>(()->{
+     if(app.remote!=this)throw new IOException();
+     return run(req).toString().getBytes("UTF-8");
+    });
+    app.runOnUiThread(delta);
+    try{reply(s,"200 OK","application/json",delta.get(4,TimeUnit.SECONDS));}
+    catch(TimeoutException ex){delta.cancel(false);reply(s,"503 Busy","text/plain",new byte[0]);}
+   }else reply(s,"200 OK","application/json",snapshot());
+   return;
   }
   FutureTask<String> task=new FutureTask<>(()->{
    if(app.remote!=this)return "{}";

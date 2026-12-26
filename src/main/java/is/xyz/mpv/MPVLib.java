@@ -16,7 +16,7 @@ public final class MPVLib {
  public native void setPropertyString(String key,String value);
  public native void setPropertyBoolean(String key,boolean value);
  public native void observeProperty(String key,int type);
- public interface Listener { void update(int event); }
+ public interface Listener { void update(int event); void denied(); }
  public static volatile Listener listener;
  public static void event(int id){Listener l=listener;if(l!=null)l.update(id);}
  public static void eventProperty(String k,boolean v){if("paused-for-cache".equals(k))event(v?101:102);}
@@ -25,6 +25,8 @@ public final class MPVLib {
  public static void eventProperty(String k,String v){}
  public static void eventProperty(String k){}
  public static void logMessage(String prefix,int level,String text){
+  Listener l=listener;
+  if(l!=null&&level<=30&&text!=null&&(text.contains("HTTP error 401")||text.contains("HTTP error 403")||text.contains("403 Forbidden")||text.contains("401 Unauthorized")))l.denied();
   if(level<=20)android.util.Log.w("LanboMpv",prefix+" error"+(prefix.equals("vd")&&text.matches("[a-zA-Z0-9 ._()+,!?-]+\\s*")?" "+text.trim():""));
  }
 }

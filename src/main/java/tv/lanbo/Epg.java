@@ -59,7 +59,7 @@ final class Epg {
  final Runnable tick=new Runnable(){public void run(){
   if(!a.active)return;
   long now=System.currentTimeMillis();
-  if(!deferred&&auto()&&!loading&&!historyBusy&&(last<midnight()||now-last>=6*HOUR||coverage(rows)==0)&&now-attempt>600000)refresh(false);
+  if(!deferred&&!a.deferWork()&&auto()&&!loading&&!historyBusy&&(last<midnight()||now-last>=6*HOUR||coverage(rows)==0)&&now-attempt>600000)refresh(false);
   if(a.guide.visible)a.guide.updatePrograms();ui.postDelayed(this,60000);
  }};
  boolean deferred;
@@ -122,6 +122,10 @@ final class Epg {
       data=restored;ts=when;from=name;
      }catch(Exception ignored){}
     }
+    if(!force&&ts>0&&data!=initial&&automatic&&(ts<midnight()||now-ts>=6*HOUR||coverage(data)==0)){
+     final List<List<Show>> restored=data;final long savedAt=ts;final String originLabel=from;
+     ui.post(()->{if(gen==generation){rows=restored;last=savedAt;provider=originLabel;changed();}});
+    }
     if(force||automatic&&(ts<midnight()||now-ts>=6*HOUR||coverage(data)==0)){
      boolean ok=false;
      for(int id:hist?new int[]{3}:first==2?new int[]{2,0,1}:new int[]{first,1-first}){
@@ -130,8 +134,9 @@ final class Epg {
       String url=id==3?"https://baoer.org.cn/x.xml.gz":id==2?address:endpoints[id];
       File tmp=new File(a.getCacheDir(),"xmltv-"+System.nanoTime()+".part");
       try{
-       download(url,tmp,gen);
-       List<List<Show>> fresh=parse(tmp,channels,id,gen);
+       if(!force)waitForPlayback(gen);
+       download(url,tmp,gen,!force);
+       List<List<Show>> fresh=parse(tmp,channels,id,gen,!force);
        if(hist){
         boolean past=false;
         for(List<Show> l:fresh)if(!l.isEmpty()&&l.get(0).start<midnight()){past=true;break;}
@@ -166,12 +171,18 @@ final class Epg {
   });
  }
  int replayCount(){int n=0;long t=System.currentTimeMillis();for(Playlist.Channel c:a.channels)if(c.replay(t-HOUR,t-1000)!=null)n++;return n;}
- void download(String url,File tmp,int gen)throws Exception{
+ void waitForPlayback(int gen)throws IOException{
+  while(a.deferWork()){
+   if(!a.active||gen!=generation||Thread.currentThread().isInterrupted())throw new IOException();
+   SystemClock.sleep(300);
+  }
+ }
+ void download(String url,File tmp,int gen,boolean background)throws Exception{
   HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
   c.setConnectTimeout(6500);c.setReadTimeout(12000);c.setRequestProperty("Accept-Encoding","identity");
   try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(tmp)){
    byte[] buf=new byte[16384];int n,total=0;
-   while((n=in.read(buf))!=-1){if((total+=n)>32000000||generation!=gen)throw new IOException();out.write(buf,0,n);}
+   while((n=in.read(buf))!=-1){if((total+=n)>32000000||generation!=gen)throw new IOException();if(background&&a.deferWork())waitForPlayback(gen);out.write(buf,0,n);}
   }finally{c.disconnect();}
  }
  List<List<Show>> merge(List<List<Show>> old,List<List<Show>> fresh,boolean hist){
@@ -214,7 +225,7 @@ final class Epg {
   BufferedInputStream b=new BufferedInputStream(new FileInputStream(f),32768);b.mark(2);boolean gz=b.read()==31&&b.read()==139;b.reset();
   try{return gz?new GZIPInputStream(b,32768):b;}catch(IOException e){b.close();throw e;}
  }
- List<List<Show>> parse(File file,List<Playlist.Channel> channels,int source,int gen)throws Exception{
+ List<List<Show>> parse(File file,List<Playlist.Channel> channels,int source,int gen,boolean background)throws Exception{
   JSONArray names=new JSONArray(),labels=new JSONArray(),ids=new JSONArray(),tvg=new JSONArray();
   for(Playlist.Channel c:channels){names.put(c.name);tvg.put(c.tvg);}
   Map<String,List<Show>> map=new HashMap<>();
@@ -226,6 +237,7 @@ final class Epg {
     String id=null,start=null,end=null;List<Show> bucket=null;int events=0;
     for(int ev=x.next();ev!=XmlPullParser.END_DOCUMENT;ev=x.next()){
      if(++events>4000000||gen!=generation)throw new IOException();
+     if(background&&(events&2047)==0&&a.deferWork())waitForPlayback(gen);
      if(ev==XmlPullParser.END_TAG){if("programme".equals(x.getName()))bucket=null;if("channel".equals(x.getName()))id=null;continue;}
      if(ev!=XmlPullParser.START_TAG)continue;
      String tag=x.getName();

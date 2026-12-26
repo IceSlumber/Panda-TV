@@ -58,7 +58,10 @@ public class Main extends Activity {
   edit.apply();
  };
 
- boolean busy,active;
+ boolean busy;
+ volatile boolean active;
+ volatile long streamingUntil;
+ boolean deferWork(){return !active||guide.visible||SystemClock.elapsedRealtime()<streamingUntil;}
  float ratio=16f/9;
  ExecutorService worker=Executors.newSingleThreadExecutor();
  int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
@@ -166,7 +169,8 @@ public class Main extends Activity {
   String u=sourceUrl();if(sources.current()!=null){if(!busy&&pendingSource==null)sources.use(sources.current());return;}if(u.isEmpty()||u.startsWith("content:"))file();else load(u,null,false);
  }
  List<Channel> namesFor;
- org.json.JSONArray names;
+ org.json.JSONArray names,previousPairs,previousNames;
+ long listVersion;
  org.json.JSONObject action(org.json.JSONObject req)throws Exception{
   String op=req.getString("op"),v=req.optString("value","");
   int n=channels.size();String u=prefs.getString("source","");
@@ -221,10 +225,17 @@ public class Main extends Activity {
    for(Channel c:channels)names.put(c.name);
   }
   Sources.Entry current=sources.current();
-  String stage=player==null?"等待播放":player.paused?"已暂停":player.buffering?"缓冲中":player.ready?"正在播放":"播放已停止";
+  String stage=player==null?"等待播放":player.paused?"已暂停":player.guard.waiting?"正在重连":player.buffering?"缓冲中":player.ready?"正在播放":"播放已停止";
   org.json.JSONObject config=new org.json.JSONObject().put("replayInfo",channels.isEmpty()?"":channels.get(pos).replayInfo()).put("primary",epg.primary()).put("auto",epg.auto()).put("backup",epg.backup())
    .put("kb",epg.index.length()/1024).put("sources",epg.sources.list(false)).put("activeId",epg.sources.current().id).put("history",epg.historyNote).put("busy",epg.loading||epg.historyBusy);
-  return new org.json.JSONObject().put("guide",config).put("replayAt",replaying==null?0:replaying.start).put("stage",replaying==null?stage:"回看 · "+replaying.title).put("sources",sources.list(false)).put("activeId",current==null?"":current.id).put("loading",busy||pendingSource!=null).put("epg",epg.pairs()).put("epgStatus",epg.summary).put("channels",names).put("pos",pos).put("audio",audioInfo()).put("mode",mode()).put("aspect",aspect()).put("localAspect",localAspect()).put("channelKey",channelKey).put("message",busy?"正在载入…":message).put("source",sources.label());
+  org.json.JSONArray pairs=epg.pairs();
+  if(previousPairs!=pairs||previousNames!=names){
+   listVersion++;previousPairs=pairs;previousNames=names;
+  }
+  boolean delta=op.equals("status")&&remote!=null&&remote.instance.equals(req.optString("instance"))&&req.optLong("listVersion",-1)==listVersion;
+  org.json.JSONObject result=new org.json.JSONObject().put("listVersion",listVersion);
+  if(!delta)result.put("epg",pairs).put("channels",names);
+  return result.put("guide",config).put("replayAt",replaying==null?0:replaying.start).put("stage",replaying==null?stage:"回看 · "+replaying.title).put("sources",sources.list(false)).put("activeId",current==null?"":current.id).put("loading",busy||pendingSource!=null).put("epgStatus",epg.summary).put("pos",pos).put("audio",audioInfo()).put("mode",mode()).put("aspect",aspect()).put("localAspect",localAspect()).put("channelKey",channelKey).put("message",busy?"正在载入…":message).put("source",sources.label());
  }
 
  void home(){
@@ -365,7 +376,7 @@ public class Main extends Activity {
  void play(int i){tune(i,channels.get(i).url,null);}
  void tune(int i,String url,Epg.Show show){
   replaying=show;
-  switched=SystemClock.elapsedRealtime();guide.close();pos=i;lanHandler.removeCallbacks(savePosition);lanHandler.postDelayed(savePosition,2500);panel.setVisibility(8);if(!active)return;
+  switched=SystemClock.elapsedRealtime();streamingUntil=switched+3000;guide.close();pos=i;lanHandler.removeCallbacks(savePosition);lanHandler.postDelayed(savePosition,2500);panel.setVisibility(8);if(!active)return;
   Channel c=channels.get(i);channelKey=keyFor(i);fit();
   message="";
   if(player==null)player=new MpvPlayer(this);
@@ -376,6 +387,7 @@ public class Main extends Activity {
  public void onTrimMemory(int level){
   super.onTrimMemory(level);
   if(guide!=null&&level>=10)guide.trim();
+  if(player!=null&&level>=10)player.guard.trim();
  }
  protected void onDestroy(){guide.destroy();epg.destroy();worker.shutdownNow();super.onDestroy();}
  public void onBackPressed(){

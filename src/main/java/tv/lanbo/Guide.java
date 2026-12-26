@@ -69,15 +69,14 @@ final class Guide {
    if(!visible)return;
    for(Shot s:new ArrayList<>(active)){
     s.stop();
-    if(!s.t.fallback){s.t.fallback=true;queue.addLast(s.t);}
-    else if(!s.t.displayed)s.t.state.setText("稍后刷新 · 可选台");
+    if(!s.t.displayed&&!queue.contains(s.t))queue.addLast(s.t);
    }
    handler.removeCallbacks(resumePump);handler.postDelayed(resumePump,1030);
   });
  }
  boolean needsPlayback(){
   if(a.player==null||!a.player.getPlayWhenReady())return false;
-  return a.player.buffering||!a.player.ready&&a.player.awaitingStart;
+  return a.player.guard.yielding();
  }
  int ready;
  void trim(){cache.trimToSize(visible?9:0);}
@@ -113,9 +112,9 @@ final class Guide {
  }
  final Tile[] tiles=new Tile[9];
  int page,count,cursor; TextView pageLabel;
- boolean visible;
+ volatile boolean visible;
  int parallel;
- final boolean low,small;
+ final boolean low,small,tiny;
  final ThreadPoolExecutor pool;
  final int connections;
 
@@ -124,11 +123,14 @@ final class Guide {
   a=activity;
   television=(a.getResources().getConfiguration().uiMode&15)==4||a.getPackageManager().hasSystemFeature("android.software.leanback")||Build.MODEL.startsWith("AFT");
   android.app.ActivityManager am=(android.app.ActivityManager)a.getSystemService("activity");
-  small=!android.os.Process.is64Bit()||am.isLowRamDevice()||am.getMemoryClass()<=128;
+  android.app.ActivityManager.MemoryInfo ram=new android.app.ActivityManager.MemoryInfo();
+  am.getMemoryInfo(ram);
+  tiny=am.isLowRamDevice()||am.getMemoryClass()<=64||ram.totalMem<=1100L*1024*1024;
+  small=tiny||!android.os.Process.is64Bit()||am.isLowRamDevice()||am.getMemoryClass()<=128;
   low=small||television||Runtime.getRuntime().availableProcessors()<=4;
-  thumbW=small?256:low?320:384;thumbH=thumbW*9/16;
+  thumbW=tiny?224:small?256:low?320:384;thumbH=thumbW*9/16;
   cache=new LruCache<>(low?9:18);
-  connections=small?2:low?3:5;
+  connections=tiny?1:small?2:low?3:5;
   pool=new ThreadPoolExecutor(connections,connections,8,TimeUnit.SECONDS,new ArrayBlockingQueue<>(9),r->new Thread(()->{
    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);r.run();
   },"GridShot"));
@@ -205,7 +207,7 @@ final class Guide {
   }
   scheduleExpiry();
   tiles[cursor].requestFocus();tiles[cursor].highlight(true);updatePrograms();
-  handler.postDelayed(resumePump,45);
+  handler.postDelayed(resumePump,low?115:45);
 
  }
  void updatePrograms(){
@@ -233,12 +235,8 @@ final class Guide {
   if(!low)return c.url;
   String name=c.name.toUpperCase(Locale.ROOT).replace(" ","");
   if(!name.endsWith("4K")&&!name.endsWith("8K"))return c.url;
-  String base=name.substring(0,name.length()-2);
-  if(base.isEmpty())return "";
-  for(Playlist.Channel other:a.channels){
-   String n=other.name.replace(" ","");
-   if(n.equalsIgnoreCase(base)||n.equalsIgnoreCase(base+"高清"))return other.url;
-  }
+  int hd=Playlist.hdIndex(a.channels,c);
+  if(hd>=0)return a.channels.get(hd).url;
   return "";
  }
  class Tile extends FrameLayout{
@@ -279,7 +277,7 @@ final class Guide {
    }
    setOnTouchListener((v,e)->{if(e.getActionMasked()==MotionEvent.ACTION_DOWN)v.requestFocus();return false;});
    setOnClickListener(v->a.play(index));
-   setOnFocusChangeListener((v,f)->{if(f){cursor=slot;updatePrograms();}highlight(f);});
+   setOnFocusChangeListener((v,f)->{if(f){cursor=slot;if(queue.remove(this))queue.addFirst(this);updatePrograms();}highlight(f);});
    setOnKeyListener((v,k,e)->{
     if(e.getAction()!=0)return false;
     if(k==21||k==22){
@@ -316,8 +314,9 @@ final class Guide {
   if(SystemClock.elapsedRealtime()<protectUntil||needsPlayback()){
    handler.postDelayed(resumePump,260);return;
   }
+  int allowed=a.player!=null&&a.player.guard.applied>0?1:parallel;
   int remaining=queue.size();
-  while(visible&&active.size()<parallel&&!queue.isEmpty()&&remaining-- > 0){
+  while(visible&&active.size()<allowed&&!queue.isEmpty()&&remaining-- > 0){
    Tile tile=queue.remove();
    if(tiles[tile.slot]!=tile||tile.index/9!=page)continue;
    if(tile.url.isEmpty()){tile.state.setText("超高清 · 可选台");continue;}

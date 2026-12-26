@@ -98,7 +98,7 @@ final class Sheets {
    }
    return all;
   }
-  if(selected==1)return new View[]{close,body.getChildAt(2),body.getChildAt(3),body.getChildAt(4)};
+  if(selected==1)return new View[]{close,body.getChildAt(2),body.getChildAt(3),body.getChildAt(4),body.getChildAt(5)};
   if(selected==2){
    LinearLayout row=(LinearLayout)body.getChildAt(2);
    return new View[]{close,row.getChildAt(0),row.getChildAt(1),row.getChildAt(2),body.getChildAt(5)};
@@ -141,7 +141,7 @@ final class Sheets {
    v[row?0:selected==2?1:i-1].requestFocus();
   }else if(key==20){
    if(i==0)enterBody();
-   else if(selected==1&&i<3)v[i+1].requestFocus();
+   else if(selected==1&&i<v.length-1)v[i+1].requestFocus();
    else if(selected==2)v[4].requestFocus();
   }
   return true;
@@ -170,7 +170,7 @@ final class Sheets {
    String[] names={"软件解码","兼容硬解 · 复制模式","自动硬解 · 优先"};
    for(int j=2;j>=0;j--){int m=j;boolean chosen=a.mode()==j;
     space(body,button(a,names[j]+(chosen?"   ✓":""),chosen,()->{dialog.dismiss();a.setMode(m);}),7);}
-   a.add(body,label("切换后会重新播放当前频道。",12,false),22,3);
+   space(body,btn("性能与网络   ·   播放诊断",()->new Sheets(a).performance()),6);
   }else if(k==2){
    TextView source=label(a.sources.label()+"   ·   "+a.channels.size()+" 个频道",14,false);
    source.setSingleLine();source.setEllipsize(android.text.TextUtils.TruncateAt.END);a.add(body,source,32,4);
@@ -213,6 +213,35 @@ final class Sheets {
    focus.onFocusChange(b,false);b.setOnFocusChangeListener(focus);
    rail.addView(b,new LinearLayout.LayoutParams(0,-1,i==1||i<0?1.5f:1f));
   }
+ }
+ void performance(){
+  pad();title(root,"性能与网络");
+  TextView stats=label("",13,false);a.add(root,stats,122,4);
+  String[] keys={"resilient","reconnect","backupLine","weakHd"};
+  String[] labels={"根据卡顿调整缓冲","直播断流自动恢复","重试失败后尝试同台备用线路","超高清频繁卡顿时切换同台高清"};
+  for(int i=0;i<keys.length;i++){
+   String key=keys[i];CheckBox box=new CheckBox(a);box.setTextColor(light);box.setText(labels[i]);
+   box.setChecked(a.prefs.getBoolean(key,!key.equals("weakHd")));
+   box.setOnCheckedChangeListener((v,on)->{
+    a.prefs.edit().putBoolean(key,on).apply();
+    if(a.player!=null){a.player.guard.apply();if(key.equals("reconnect")&&!on&&a.player.guard.waiting)a.player.guard.stop("已停止重连");}
+   });
+   a.add(root,box,33,0);
+  }
+  show(580,334,false);
+  Runnable update=new Runnable(){
+   long wall=android.os.SystemClock.elapsedRealtime(),cpu=android.os.Process.getElapsedCpuTime();
+   public void run(){
+    if(!dialog.isShowing())return;
+    long t=android.os.SystemClock.elapsedRealtime(),n=android.os.Process.getElapsedCpuTime();
+    Runtime r=Runtime.getRuntime();
+    long heap=(r.totalMemory()-r.freeMemory()+android.os.Debug.getNativeHeapAllocatedSize())/1048576;
+    String usage=t-wall<500?"采集中":(100*(n-cpu)/(t-wall))+"%";
+    stats.setText((a.player==null?"等待播放":a.player.guard.diagnostics())+"\n进程 CPU（单核 100%） "+usage+"   ·   Java 与原生堆 "+heap+" MiB");
+    wall=t;cpu=n;stats.postDelayed(this,2000);
+   }
+  };
+  update.run();
  }
  void pad(){root.setPadding(dp(20),dp(14),dp(20),dp(16));}
  void input(){editSource(null);}

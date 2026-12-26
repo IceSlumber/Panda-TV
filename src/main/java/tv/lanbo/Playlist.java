@@ -56,6 +56,24 @@ final class Playlist {
   }
   Channel(String n,String u,String g){name=n;url=u;group=g;}
  }
+ // A distinct HD listing is a different channel selection. Never use partial
+ // name matches or silently choose one of several providers with the same name.
+ static int hdIndex(List<Channel> channels,Channel current){
+  String name=current.name.toUpperCase(Locale.ROOT).replace(" ","");
+  if(!name.endsWith("4K")&&!name.endsWith("8K"))return -1;
+  String base=name.substring(0,name.length()-2);
+  if(base.isEmpty())return -1;
+  int found=-1;
+  for(int i=0;i<channels.size();i++){
+   Channel other=channels.get(i);
+   String n=other.name.replace(" ","");
+   if((n.equalsIgnoreCase(base)||n.equalsIgnoreCase(base+"高清"))&&!current.url.equals(other.url)){
+    if(found!=-1)return -1;
+    found=i;
+   }
+  }
+  return found;
+ }
  static Pattern attribute(String key){
   return Pattern.compile("(?:^|\\s)"+key+"\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s,]+))",Pattern.CASE_INSENSITIVE);
  }
