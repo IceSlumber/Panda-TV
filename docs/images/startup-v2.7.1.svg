@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="440" viewBox="0 0 860 440" role="img" aria-labelledby="name">
+<title id="name">同一手机三次切回 4K 的起播用时与连续十分钟画面刷新统计</title>
+<rect width="860" height="440" rx="20" fill="#0b2137"/>
+<g font-family="system-ui, sans-serif" fill="#def0ff">
+<text x="36" y="44" font-size="24" font-weight="700">切回 4K 直播 · 三轮实测</text>
+<text x="824" y="43" text-anchor="end" fill="#9db6ce" font-size="17">选台至 mpv 开始播放 · 毫秒</text>
+<text x="40" y="80" text-anchor="start" fill="#dcecff" font-size="16">第1轮</text>
+<text x="40" y="108" text-anchor="start" fill="#97b3cf" font-size="15">修复版</text>
+<rect x="98" y="96" width="86" height="12" rx="5" fill="#97b3cf"/>
+<text x="194" y="108" text-anchor="start" fill="#97b3cf" font-size="16">1252</text>
+<text x="40" y="140" text-anchor="start" fill="#54ead0" font-size="15">2.7.1</text>
+<rect x="98" y="128" width="85" height="12" rx="5" fill="#54ead0"/>
+<text x="193" y="140" text-anchor="start" fill="#54ead0" font-size="16">1229</text>
+<text x="310" y="80" text-anchor="start" fill="#dcecff" font-size="16">第2轮</text>
+<text x="310" y="108" text-anchor="start" fill="#97b3cf" font-size="15">修复版</text>
+<rect x="368" y="96" width="85" height="12" rx="5" fill="#97b3cf"/>
+<text x="463" y="108" text-anchor="start" fill="#97b3cf" font-size="16">1235</text>
+<text x="310" y="140" text-anchor="start" fill="#54ead0" font-size="15">2.7.1</text>
+<rect x="368" y="128" width="62" height="12" rx="5" fill="#54ead0"/>
+<text x="440" y="140" text-anchor="start" fill="#54ead0" font-size="16">905</text>
+<text x="580" y="80" text-anchor="start" fill="#dcecff" font-size="16">第3轮</text>
+<text x="580" y="108" text-anchor="start" fill="#97b3cf" font-size="15">修复版</text>
+<rect x="638" y="96" width="89" height="12" rx="5" fill="#97b3cf"/>
+<text x="737" y="108" text-anchor="start" fill="#97b3cf" font-size="16">1290</text>
+<text x="580" y="140" text-anchor="start" fill="#54ead0" font-size="15">2.7.1</text>
+<rect x="638" y="128" width="126" height="12" rx="5" fill="#54ead0"/>
+<text x="774" y="140" text-anchor="start" fill="#54ead0" font-size="16">1822</text>
+<path d="M36 172H824" stroke="#35506b"/>
+<text x="36" y="208" text-anchor="start" fill="#dcecff" font-size="23">v2.7.1 · 连续 10 分钟</text>
+<text x="824" y="207" text-anchor="end" fill="#9db6ce" font-size="16">每分钟画面刷新次数与最长刷新间隔</text>
+<text x="79" y="257" text-anchor="middle" fill="#54ead0" font-size="18">3001</text>
+<text x="79" y="297" text-anchor="middle" fill="#dcecff" font-size="17">25.0</text>
+<text x="79" y="333" text-anchor="middle" fill="#9db6ce" font-size="15">1 分</text>
+<text x="157" y="257" text-anchor="middle" fill="#54ead0" font-size="18">2999</text>
+<text x="157" y="297" text-anchor="middle" fill="#dcecff" font-size="17">25.0</text>
+<text x="157" y="333" text-anchor="middle" fill="#9db6ce" font-size="15">2 分</text>
+<text x="235" y="257" text-anchor="middle" fill="#54ead0" font-size="18">3000</text>
+<text x="235" y="297" text-anchor="middle" fill="#dcecff" font-size="17">25.0</text>
+<text x="235" y="333" text-anchor="middle" fill="#9db6ce" font-size="15">3 分</text>
+<text x="313" y="257" text-anchor="middle" fill="#54ead0" font-size="18">3001</text>
+<text x="313" y="297" text-anchor="middle" fill="#dcecff" font-size="17">25.0</text>
+<text x="313" y="333" text-anchor="middle" fill="#9db6ce" font-size="15">4 分</text>
+<text x="391" y="257" text-anchor="middle" fill="#54ead0" font-size="18">3000</text>
+<text x="391" y="297" text-anchor="middle" fill="#dcecff" font-size="17">25.0</text>
+<text x="391" y="333" text-anchor="middle" fill="#9db6ce" font-size="15">5 分</text>
+<text x="469" y="257" text-anchor="middle" fill="#54ead0" font-size="18">2999</text>
+<text x="469" y="297" text-anchor="middle" fill="#dcecff" font-size="17">25.0</text>
+<text x="469" y="333" text-anchor="middle" fill="#9db6ce" font-size="15">6 分</text>
+<text x="547" y="257" text-anchor="middle" fill="#54ead0" font-size="18">3001</text>
+<text x="547" y="297" text-anchor="middle" fill="#dcecff" font-size="17">25.0</text>
+<text x="547" y="333" text-anchor="middle" fill="#9db6ce" font-size="15">7 分</text>
+<text x="625" y="257" text-anchor="middle" fill="#54ead0" font-size="18">3000</text>
+<text x="625" y="297" text-anchor="middle" fill="#dcecff" font-size="17">25.0</text>
+<text x="625" y="333" text-anchor="middle" fill="#9db6ce" font-size="15">8 分</text>
+<text x="703" y="257" text-anchor="middle" fill="#54ead0" font-size="18">3000</text>
+<text x="703" y="297" text-anchor="middle" fill="#dcecff" font-size="17">25.0</text>
+<text x="703" y="333" text-anchor="middle" fill="#9db6ce" font-size="15">9 分</text>
+<text x="781" y="257" text-anchor="middle" fill="#54ead0" font-size="18">3000</text>
+<text x="781" y="297" text-anchor="middle" fill="#dcecff" font-size="17">25.0</text>
+<text x="781" y="333" text-anchor="middle" fill="#9db6ce" font-size="15">10 分</text>
+<text x="36" y="382" text-anchor="start" fill="#dcecff" font-size="16">绿色为画面刷新次数，白色为最长刷新间隔（毫秒）。数据来自手机 SurfaceFlinger。</text>
+<text x="36" y="411" text-anchor="start" fill="#9db6ce" font-size="15">各轮网络和直播内容会变化。刷新统计不代表每帧视频内容均不同。</text>
+</g></svg>

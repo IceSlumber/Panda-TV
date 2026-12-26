@@ -89,7 +89,7 @@ final class Guide {
  int page,count,cursor; TextView pageLabel;
  volatile boolean visible;
  boolean congested;
- final boolean low,small,tiny;
+ final boolean low,small,tiny,roomForUhd;
 
  final int connections;
 
@@ -103,6 +103,7 @@ final class Guide {
   tiny=am.isLowRamDevice()||am.getMemoryClass()<=64||ram.totalMem<=1100L*1024*1024;
   small=tiny||!android.os.Process.is64Bit()||am.isLowRamDevice()||am.getMemoryClass()<=128;
   low=small||television||Runtime.getRuntime().availableProcessors()<=4;
+  roomForUhd=!low&&!ram.lowMemory&&ram.totalMem>=4096L*1024*1024&&ram.availMem-ram.threshold>=512L*1024*1024;
   thumbW=tiny?224:small?256:low?320:384;thumbH=thumbW*9/16;
   cache=new LruCache<>(low?9:18);
   connections=tiny?2:small?3:low?4:9;

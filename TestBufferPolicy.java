@@ -1,6 +1,41 @@
 package tv.lanbo;
 
 public class TestBufferPolicy {
+ static void checkUhdReserve(){
+  String live="https://example.org/live?key=demo";
+  assert BufferPolicy.boundedHttp(live,true,false);
+  assert BufferPolicy.boundedHttp("http://example.org/stream",true,false);
+  assert !BufferPolicy.boundedHttp(live,true,true);
+  assert !BufferPolicy.boundedHttp(live,false,false);
+  assert !BufferPolicy.boundedHttp("rtsp://example.org/stream",true,false);
+  assert !BufferPolicy.boundedHttp("http://example.org/v.mp4?x=1",true,false);
+  BufferPolicy rich=new BufferPolicy(false,false,false,true);
+  rich.reset(0);
+  rich.observe(3840,2160,-1);
+  assert rich.ahead()==8&&rich.limit(0)==32;
+  rich.observe(3840,2160,35000000);
+  assert rich.ahead()==12&&rich.limit(3000)==56;
+  assert rich.recoveryWait().equals("0.65");
+  // Check capacity for a 10.85 s gap at 35 Mbps with six percent overhead.
+  double rate=35000000*1.06/8;
+  assert Math.min(rich.ahead(),rich.limit(3000)*1048576/rate)>10.85;
+  rich.stress(20000);
+  assert rich.limit(20000)==56&&rich.recoveryWait().equals("1.8");
+  rich.trim(21000);
+  assert rich.limit(21001)==8;
+  rich.reset(22000);
+  rich.observe(3840,2160,35000000);
+  rich.level=1;
+  assert rich.recoveryWait().equals("0.65")&&rich.limit(22000)==8;
+  rich.reset(90000);rich.observe(1920,1080,6000000);
+  assert rich.limit(90000)==16&&rich.ahead()==6;
+  for(BufferPolicy b:new BufferPolicy[]{new BufferPolicy(true,true,true,true),
+    new BufferPolicy(true,true,false,true),new BufferPolicy(false,true,false,true),
+    new BufferPolicy(false,false,false,false)}){
+   b.reset(0);b.observe(3840,2160,35000000);
+   assert !b.extended&&b.ahead()<=8&&b.limit(3000)<=36;
+  }
+ }
  public static void main(String[] args){
   BufferPolicy tiny=new BufferPolicy(true,true,true);
   BufferPolicy small=new BufferPolicy(true,true,false);
@@ -69,6 +104,7 @@ public class TestBufferPolicy {
   list.add(new Playlist.Channel("A","https://example.org/fourth","HD"));
   Playlist.markDuplicates(list);
   assert list.get(3).duplicate&&list.get(5).duplicate&&!list.get(4).duplicate;
+  checkUhdReserve();
   ListStress.check(tiny,small);
   System.out.println("Buffer tiers, backoff, recovery and memory pressure OK");
  }

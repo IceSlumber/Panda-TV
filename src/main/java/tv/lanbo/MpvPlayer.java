@@ -21,8 +21,10 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
  boolean attached,closed,paused,buffering,ready,resume;
  String pending,currentUrl,info="mpv";
  int lastMode=-1;
+ boolean bounded;
+ String defaultCurl;
  final ProbePolicy probes=new ProbePolicy();
- ProbePolicy.Mode probe=ProbePolicy.Mode.LIVE;
+ ProbePolicy.Mode probe=ProbePolicy.Mode.TUNE;
  boolean compatibility,hasFocus,missingTracks;
  final Runnable retryMissing=()->{
   if(!closed&&attached&&ready&&!paused&&!buffering&&!compatibility&&
@@ -109,14 +111,25 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
    lastMode=a.mode();
    m.setPropertyString("hwdec",new String[]{"no","mediacodec-copy","mediacodec,mediacodec-copy"}[lastMode]);
   }
-  ProbePolicy.Mode next=probes.select(pending,a.replaying!=null,compatibility);
-  // Large HEVC keyframes and sparse audio may exceed the short probe.
-  if(next==ProbePolicy.Mode.QUICK&&guard.policy.heavy)next=ProbePolicy.Mode.LIVE;
+  ProbePolicy.Mode next=probes.tune(pending,a.replaying!=null,compatibility,guard.policy.heavy,
+     guard.reconnects>0||guard.policy.level>0);
   compatibility=next==ProbePolicy.Mode.WIDE;
   if(probe!=next){
+   boolean low=a.guide.low;
+   String bytes=ProbePolicy.bytes(next,low);
+   if(!bytes.equals(ProbePolicy.bytes(probe,low)))m.setPropertyString("demuxer-lavf-probesize",bytes);
+   m.setPropertyString("demuxer-lavf-analyzeduration",ProbePolicy.seconds(next,low));
    probe=next;
-   m.setPropertyString("demuxer-lavf-probesize",ProbePolicy.bytes(probe,a.guide.low));
-   m.setPropertyString("demuxer-lavf-analyzeduration",ProbePolicy.seconds(probe,a.guide.low));
+  }
+  boolean useBound=BufferPolicy.boundedHttp(pending,guard.policy.heavy&&a.replaying==null&&guard.enabled(),
+     compatibility||guard.reconnects>0&&guard.frameMs==0);
+  if(useBound!=bounded){
+   // Route nested HLS requests through FFmpeg for its per-read timeout.
+   // Restore the original backend on ordinary tunes, replay and fallback.
+   if(useBound)defaultCurl=m.getPropertyString("curl-enabled");
+   if(defaultCurl!=null)m.setPropertyString("curl-enabled",useBound?"no":defaultCurl);
+   m.setPropertyString("demuxer-lavf-o",useBound?BufferPolicy.SEGMENT_OPTIONS:"");
+   bounded=useBound;
   }
   generation++;guard.started();awaitingStart=true;
   counted=false;loadedAt=openedMs=decodeMs=0;
@@ -136,7 +149,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
    int ended=generation;
    ui.postDelayed(()->{
     if(!closed&&attached&&pending==null&&ended==generation&&!guard.waiting&&!guard.stopped&&"yes".equals(m.getPropertyString("idle-active"))){
-     if(!ready&&!paused&&!guard.authError&&probe==ProbePolicy.Mode.QUICK){
+     if(!ready&&!paused&&!guard.authError&&(probe==ProbePolicy.Mode.QUICK||probe==ProbePolicy.Mode.TUNE)){
       probes.reject(currentUrl);retryCompatible();return;
      }
      if(!ready&&!compatibility&&!paused&&!guard.authError&&a.pendingSource==null&&a.replaying!=null){retryCompatible();return;}
@@ -168,6 +181,12 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
     if(!counted&&complete&&a.replaying==null&&guard.reconnects==0){
      if(guard.policy.heavy||guard.frameMs>1800){if(!compatibility)probes.reject(currentUrl);}
      else probes.clean(currentUrl,probe);
+    }
+    if(!counted&&bounded){
+     String format=m.getPropertyString("file-format");
+     Log.i("LanboMpv","hls="+("hls".equals(format)||"hls,applehttp".equals(format))+
+       " curl="+m.getPropertyString("curl-enabled")+" timeoutOption="+
+       String.valueOf(m.getPropertyString("demuxer-lavf-o")).contains("rw_timeout"));
     }
     counted=true;
     if(complete)missingTracks=false;

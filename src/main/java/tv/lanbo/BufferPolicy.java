@@ -4,7 +4,8 @@ package tv.lanbo;
 final class BufferPolicy {
  final int base,cap,seconds;
  int level,lowSamples,stalls;
- boolean heavy;
+ boolean heavy,extended;
+ final boolean allowExtended;
  double rate;
  int measured;
  static boolean highName(String name){
@@ -15,17 +16,26 @@ final class BufferPolicy {
   if(width>=3200||height>=1800||bits>=16000000)heavy=true;
   if(!heavy||bits<=0||bits>500000000||Double.isNaN(bits))return;
   rate=rate==0?bits:0.8*rate+0.2*bits;
-  // Budget eight seconds in 4 MiB steps. Ignore minor swings around a boundary.
-  int target=Math.min(40,Math.max(16,4*(int)Math.ceil(rate/(4*1048576))));
+  // Only expand after playback has supplied a real bitrate. Never wait for
+  // this reserve before rendering. Keep 32-bit and TV budgets unchanged.
+  if(allowExtended&&rate>=16000000)extended=true;
+  // Round the video payload up in 4 MiB steps. Allow some room for
+  // audio and packet overhead in the longer window.
+  double bytes=rate/8*(extended?12*1.06:8);
+  int target=Math.min(extended?56:40,Math.max(16,4*(int)Math.ceil(bytes/(4*1048576))));
   if(measured==0||target>measured||target<=measured-8)measured=target;
  }
  long lastStress,trimUntil;
  BufferPolicy(boolean small,boolean low,boolean tiny){
+  this(small,low,tiny,false);
+ }
+ BufferPolicy(boolean small,boolean low,boolean tiny,boolean roomForUhd){
+  allowExtended=roomForUhd&&!small&&!low&&!tiny;
   base=tiny?6:small?8:low?10:16;
   cap=tiny?8:small?16:24;
   seconds=low?4:6;
  }
- void reset(long now){heavy=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
+ void reset(long now){heavy=extended=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
  void trim(long now){trimUntil=now+60000;level=lowSamples=0;}
  void stress(long now){
   stalls++;lastStress=now;lowSamples=0;
@@ -45,10 +55,11 @@ final class BufferPolicy {
   if(now<trimUntil)return Math.min(base,8);
   if(!heavy)return Math.min(cap,base+level*4);
   // Only allow a larger high-rate window on regular 64-bit devices.
+  if(extended)return Math.min(56,measured+level*4);
   if(base==16)return Math.min(40,(measured==0?32:measured)+level*4);
   return Math.min(cap,base+6+level*4);
  }
- int ahead(){return heavy?Math.max(target(),base==16?8:6):target();}
+ int ahead(){return extended?12:heavy?Math.max(target(),base==16?8:6):target();}
  String recoveryWait(){
   if(!heavy)return waitSeconds();
   // A transient initial cache underrun must not impose the recovery
@@ -58,6 +69,13 @@ final class BufferPolicy {
   if(base==8)return level<=1?"1.4":"1.9";
   if(base==10)return level<=1?"1.6":"2.2";
   return level<=1?"1.8":level==2?"2.4":"3.2";
+ }
+ // Keep HLS prefetch while bounding a blocked segment request. FFmpeg
+ // socket timeouts are in microseconds. Retry a failed open only once.
+ static final String SEGMENT_OPTIONS="http_multiple=1,http_persistent=0,timeout=3000000,rw_timeout=3000000,seg_max_retry=1";
+ static boolean boundedHttp(String url,boolean highLive,boolean fallback){
+  return highLive&&!fallback&&(url.regionMatches(true,0,"http://",0,7)||
+      url.regionMatches(true,0,"https://",0,8))&&!archiveOrFile(url);
  }
  static boolean starved(long still,long dry,boolean buffering,double buffer){
   return buffering&&buffer>=0&&buffer<0.15&&still>=3500&&dry>=3500;

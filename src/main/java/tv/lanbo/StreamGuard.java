@@ -12,9 +12,10 @@ final class StreamGuard {
  final MPVLib m;
  final BufferPolicy policy;
  final ConnectivityManager network;
- int retries,reconnects,applied=-1,limit=-1;
+ int retries,reconnects,applied=-1,limit=-1,ahead=-1;
  long tuneAt,frameMs,lastMove,stableSince,startAt,holdUntil,firstStall;
  int recentStalls;
+ String appliedWait;
  double position=-1,buffer=-1;
  boolean alternative,waiting,stopped,highApplied,prebuffer;
  long drySince;
@@ -26,7 +27,7 @@ final class StreamGuard {
  volatile boolean authError;
  StreamGuard(MpvPlayer owner){
   p=owner;a=p.a;m=p.m;
-  policy=new BufferPolicy(a.guide.small,a.guide.low,a.guide.tiny);
+  policy=new BufferPolicy(a.guide.small,a.guide.low,a.guide.tiny,a.guide.roomForUhd);
   network=(ConnectivityManager)a.getSystemService("connectivity");
  }
  long now(){return SystemClock.elapsedRealtime();}
@@ -76,15 +77,19 @@ final class StreamGuard {
   int level=dynamic?policy.level:0;
   int mb=dynamic||now()<policy.trimUntil?policy.limit(now()):policy.base;
   boolean high=dynamic&&policy.heavy&&now()>=policy.trimUntil;
-  if(level==applied&&mb==limit&&high==highApplied)return;
+  int seconds=high?policy.ahead():level==0?policy.seconds:policy.target();
+  String wait=high?policy.recoveryWait():level==0?"0.65":policy.waitSeconds();
+  if(level==applied&&mb==limit&&high==highApplied&&seconds==ahead&&wait.equals(appliedWait))return;
   if(high&&p.currentUrl!=null)heavyUrls.put(p.currentUrl,true);
   if(limit!=mb)m.setPropertyString("demuxer-max-bytes",mb+"MiB");
-  if(level!=applied||high!=highApplied){
-   m.setPropertyString("cache-secs",Integer.toString(high?policy.ahead():level==0?policy.seconds:policy.target()));
-   m.setPropertyString("cache-pause-wait",high?policy.recoveryWait():level==0?"0.65":policy.waitSeconds());
-  }
+  if(seconds!=ahead)m.setPropertyString("cache-secs",Integer.toString(seconds));
+  ahead=seconds;
+  // A remembered weak channel can have the same tier as the previous
+  // one but still needs the fast startup threshold on a manual tune.
+  if(!wait.equals(appliedWait))m.setPropertyString("cache-pause-wait",wait);
+  appliedWait=wait;
   applied=level;limit=mb;highApplied=high;
-  Log.i("LanboGuard","tier="+level+" limit="+mb+" MiB");
+  Log.i("LanboGuard","tier="+level+" limit="+mb+" MiB ahead="+seconds);
  }
  void trim(){
   policy.trim(now());holdUntil=now()+6000;apply();
@@ -155,6 +160,7 @@ final class StreamGuard {
    boolean empty=drySince!=0&&BufferPolicy.starved(t-lastMove,t-drySince,p.buffering,buffer);
    boolean growing=buffer>=0&&buffer>previous+0.002;
    if((empty||t-lastMove>13500&&!growing&&(p.buffering||cur>=0&&buffer>=0&&buffer<0.3))&&a.pendingSource==null&&a.replaying==null&&reconnect()){
+    Log.i("LanboGuard","stall="+(empty?"empty":"stalled")+" stillMs="+(t-lastMove)+" dryMs="+(drySince==0?0:t-drySince));
     fastRecovery=empty;failed();return;
    }
   }else if(!checkedStartup&&retries==0&&p.loadedAt==0&&t-startAt>=4000&&
