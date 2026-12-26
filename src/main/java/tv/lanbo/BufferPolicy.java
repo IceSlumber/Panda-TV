@@ -4,13 +4,28 @@ package tv.lanbo;
 final class BufferPolicy {
  final int base,cap,seconds;
  int level,lowSamples,stalls;
+ boolean heavy;
+ double rate;
+ int measured;
+ static boolean highName(String name){
+  String n=name.toUpperCase(java.util.Locale.ROOT).replace(" ","");
+  return n.contains("4K")||n.contains("8K")||n.contains("超高清")||n.contains("UHD")||n.contains("2160P");
+ }
+ void observe(int width,int height,double bits){
+  if(width>=3200||height>=1800||bits>=16000000)heavy=true;
+  if(!heavy||bits<=0||bits>500000000||Double.isNaN(bits))return;
+  rate=rate==0?bits:0.8*rate+0.2*bits;
+  // Budget eight seconds in 4 MiB steps. Ignore minor swings around a boundary.
+  int target=Math.min(40,Math.max(16,4*(int)Math.ceil(rate/(4*1048576))));
+  if(measured==0||target>measured||target<=measured-8)measured=target;
+ }
  long lastStress,trimUntil;
  BufferPolicy(boolean small,boolean low,boolean tiny){
   base=tiny?6:small?8:low?10:16;
   cap=tiny?8:small?16:24;
   seconds=low?4:6;
  }
- void reset(long now){level=lowSamples=stalls=0;lastStress=now;}
+ void reset(long now){heavy=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
  void trim(long now){trimUntil=now+60000;level=lowSamples=0;}
  void stress(long now){
   stalls++;lastStress=now;lowSamples=0;
@@ -26,9 +41,29 @@ final class BufferPolicy {
    if(level>0&&!stuck&&buffered>=1.5&&now-lastStress>=45000){level--;lastStress=now;}
   }
  }
- int limit(long now){return now<trimUntil?Math.min(base,8):Math.min(cap,base+level*4);}
+ int limit(long now){
+  if(now<trimUntil)return Math.min(base,8);
+  if(!heavy)return Math.min(cap,base+level*4);
+  // Only allow a larger high-rate window on regular 64-bit devices.
+  if(base==16)return Math.min(40,(measured==0?32:measured)+level*4);
+  return Math.min(cap,base+6+level*4);
+ }
+ int ahead(){return heavy?Math.max(target(),base==16?8:6):target();}
+ String recoveryWait(){
+  if(!heavy)return waitSeconds();
+  // A transient initial cache underrun must not impose the recovery
+  // threshold used for a real stall, even on a previously weak channel.
+  if(stalls==0)return "0.65";
+  if(base==6)return "0.9";
+  if(base==8)return level<=1?"1.4":"1.9";
+  if(base==10)return level<=1?"1.6":"2.2";
+  return level<=1?"1.8":level==2?"2.4":"3.2";
+ }
+ static boolean starved(long still,long dry,boolean buffering,double buffer){
+  return buffering&&buffer>=0&&buffer<0.15&&still>=3500&&dry>=3500;
+ }
  int target(){return level==0?seconds:level==1?6:level==2?8:12;}
- String waitSeconds(){return level==0?"0.65":level==1?"1.0":level==2?"1.6":"2.5";}
+ String waitSeconds(){return level==0?"0.65":level==1?"1.6":level==2?"2.2":"3.0";}
  static int delay(int attempt){return Math.min(15000,500<<Math.min(5,Math.max(0,attempt)));}
  static boolean archiveOrFile(String url){
   String path=url.split("[?#]",2)[0].toLowerCase(java.util.Locale.ROOT);

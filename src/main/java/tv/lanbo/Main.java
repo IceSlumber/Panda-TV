@@ -63,7 +63,10 @@ public class Main extends Activity {
  volatile long streamingUntil;
  boolean deferWork(){return !active||guide.visible||SystemClock.elapsedRealtime()<streamingUntil;}
  float ratio=16f/9;
- ExecutorService worker=Executors.newSingleThreadExecutor();
+ static ExecutorService transientWorker(){
+  return new ThreadPoolExecutor(0,1,9,TimeUnit.SECONDS,new LinkedBlockingQueue<>());
+ }
+ ExecutorService worker=transientWorker();
  int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
  void full(){getWindow().getDecorView().setSystemUiVisibility(5894);}
  public void onWindowFocusChanged(boolean b){super.onWindowFocusChanged(b);if(b)full();}
@@ -120,17 +123,29 @@ public class Main extends Activity {
  final Runnable ensureLan=new Runnable(){
   public void run(){
    if(!active)return;
-   try{
-    String ip=Remote.localIp();
-    missingNetwork=ip==null?missingNetwork+1:0;
-    if(remote!=null&&(!remote.healthy()||missingNetwork>=3||ip!=null&&!remote.host.equals(ip+":8978")))stopRemote();
-    if(ip!=null&&remote==null)remote=new Remote(Main.this,ip);
-    lanStatus=remote==null?"等待 Wi-Fi 或有线网络，连接后自动开启":"http://"+remote.host+"\n同一局域网可免配对控制和查看订阅网址  ·  进入后台自动关闭";
-   }catch(Exception ex){if(remote==null)lanStatus="局域网管理暂不可用，正在重试（端口 8978）";}
-   if(lanAddress!=null&&!lanStatus.contentEquals(lanAddress.getText())){lanAddress.setText(lanStatus);Sheets.code(Main.this);}
+   if(!checkingNetwork){
+    checkingNetwork=true;
+    networkCheck.execute(()->{
+     String found=null;
+     try{found=Remote.localIp();}catch(Exception ignored){}
+     final String address=found;
+     lanHandler.post(()->{checkingNetwork=false;if(active)applyNetwork(address);});
+    });
+   }
    lanHandler.postDelayed(this,5000);
   }
  };
+ boolean checkingNetwork;
+ final ExecutorService networkCheck=transientWorker();
+ void applyNetwork(String ip){
+   try{
+    missingNetwork=ip==null?missingNetwork+1:0;
+    if(remote!=null&&(!remote.healthy()||missingNetwork>=3||ip!=null&&!remote.host.equals(ip+":8978")))stopRemote();
+    if(ip!=null&&remote==null)remote=new Remote(Main.this,ip);
+    lanStatus=remote==null?"等待 Wi-Fi 或有线网络，连接后自动开启":!remote.ready()?"正在连接局域网…":"http://"+remote.host+"\n同一局域网可免配对控制和查看订阅网址  ·  进入后台自动关闭";
+   }catch(Exception ex){if(remote==null)lanStatus="局域网管理暂不可用，正在重试（端口 8978）";}
+   if(lanAddress!=null&&!lanStatus.contentEquals(lanAddress.getText())){lanAddress.setText(lanStatus);Sheets.code(Main.this);}
+ }
  String message="";
  int mode(){return prefs.getInt("mpvMode",2);}
  String audioInfo(){
@@ -147,9 +162,10 @@ public class Main extends Activity {
  String channelKey="";
  String keyFor(int i){
   Channel c=channels.get(i);
+  if(c.aspectKey!=null)return c.aspectKey;
   String id=sourceUrl()+"\n"+c.group+"\n"+c.name;
-  for(Channel other:channels)if(other!=c&&other.name.equals(c.name)&&other.group.equals(c.group)){id+="\n"+c.url;break;}
-  return "ratio."+UUID.nameUUIDFromBytes(id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  if(c.duplicate)id+="\n"+c.url;
+  return c.aspectKey="ratio."+UUID.nameUUIDFromBytes(id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
  }
  int localAspect(){return channelKey.isEmpty()?-1:prefs.getInt(channelKey,-1);}
  int currentAspect(){int local=localAspect();return local<0?aspect():local;}
@@ -298,32 +314,21 @@ public class Main extends Activity {
   super.onActivityResult(req,res,data);
   if(req==7&&res==RESULT_OK&&data!=null&&data.getData()!=null)load(data.getData().toString(),null,false);
  }
- String read(InputStream stream)throws Exception{
-  try(InputStream in=stream;ByteArrayOutputStream out=new ByteArrayOutputStream()){
-   byte[] buf=new byte[8192];int n;
-   while((n=in.read(buf))!=-1){out.write(buf,0,n);if(out.size()>4194304)throw new IOException();}
-   String s=out.toString("UTF-8");return s.contains("\ufffd")?out.toString("GB18030"):s;
-  }
- }
  void load(String src,String supplied,boolean restore){
   if(busy||pendingSource!=null)return;busy=true;message="";if(!restore){notice.bringToFront();show("正在打开节目源…",false);}
   worker.execute(()->{
    try{
     String raw=supplied,base=src;
-    if(raw==null){
-     if(src.startsWith("content:"))raw=read(getContentResolver().openInputStream(Uri.parse(src)));
-     else if(src.matches("(?i)rtsp:.*")||Uri.parse(src).getPath().matches("(?i).*\\.(mpd|ts|mp4|flv)$"))raw=src;
-     else{
-      HttpURLConnection c=(HttpURLConnection)new URL(src).openConnection();
-      c.setConnectTimeout(10000);c.setReadTimeout(12000);
-      try{
-       String type=c.getContentType();base=c.getURL().toString();
-       raw=type!=null&&(type.startsWith("video/")||type.contains("dash+xml"))?src:read(c.getInputStream());
-       if(raw.contains("#EXT-X-"))raw="#EXT-X-STREAM";
-      }finally{c.disconnect();}
-     }
+    if(raw==null&&src.startsWith("content:"))raw=DataPipe.read(getContentResolver().openInputStream(Uri.parse(src)));
+    else if(raw==null&&(src.matches("(?i)rtsp:.*")||Uri.parse(src).getPath().matches("(?i).*\\.(mpd|ts|mp4|flv)$")))raw=src;
+    List<Channel> next;
+    // Keep the cached cold-start path independent of service startup.
+    if(restore||src.equals(raw))next=parse(raw,base);
+    else{
+     DataPipe.ListResult list=DataPipe.playlist(this,src,raw);
+     raw=list.raw;base=list.base;next=list.channels;
     }
-    List<Channel> next=parse(raw,base);
+    markDuplicates(next);
     SharedPreferences rules=getSharedPreferences("replayRules",0);
     if(!rules.getAll().isEmpty())for(Channel c:next){
      String key=c.ruleKey(restore?prefs.getString("source",src):src);c.custom=rules.getString(key,"");c.customDays=rules.getInt(key+".days",7);
@@ -377,7 +382,7 @@ public class Main extends Activity {
  void tune(int i,String url,Epg.Show show){
   replaying=show;
   switched=SystemClock.elapsedRealtime();streamingUntil=switched+3000;guide.close();pos=i;lanHandler.removeCallbacks(savePosition);lanHandler.postDelayed(savePosition,2500);panel.setVisibility(8);if(!active)return;
-  Channel c=channels.get(i);channelKey=keyFor(i);fit();
+  channelKey=keyFor(i);fit();
   message="";
   if(player==null)player=new MpvPlayer(this);
   player.load(url);
@@ -389,7 +394,7 @@ public class Main extends Activity {
   if(guide!=null&&level>=10)guide.trim();
   if(player!=null&&level>=10)player.guard.trim();
  }
- protected void onDestroy(){guide.destroy();epg.destroy();worker.shutdownNow();super.onDestroy();}
+ protected void onDestroy(){guide.destroy();epg.destroy();networkCheck.shutdownNow();worker.shutdownNow();super.onDestroy();}
  public void onBackPressed(){
   if(guide.visible)guide.close();else if(replaying!=null)play(pos);else finish();
  }

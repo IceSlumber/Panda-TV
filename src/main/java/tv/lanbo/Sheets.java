@@ -73,12 +73,15 @@ final class Sheets {
   tabs=layout(false);tabs.setPadding(dp(13),dp(15),dp(13),dp(16));tabs.setBackgroundColor(0x77061625);
   content.addView(tabs,dp(158),-1);
   body=layout(false);body.setPadding(dp(20),dp(14),dp(20),dp(17));slot(content,body,0);
-  TextView logo=label(" 蓝波直播",20,true);logo.setTextColor(a.mint);a.add(tabs,logo,34,0);
+  LinearLayout brand=layout(false);
+  TextView logo=label(" 蓝波直播",20,true);logo.setTextColor(a.mint);a.add(brand,logo,27,0);
+  TextView version=label("  v"+BuildConfig.VERSION_NAME,12,false);
+  version.setSingleLine();a.add(brand,version,18,0);a.add(tabs,brand,45,0);
   String[] choices={"画面比例","mpv 解码","节目源","局域网管理"};
   for(int j=0;j<choices.length;j++){
    int k=j;TextView tab=btn(choices[j],()->{if(selected!=k)page(k);enterBody();});
    tab.setOnFocusChangeListener((v,f)->{if(f&&selected!=k)page(k);styleTab(tab,k,f);});
-   tab.setTextSize(15);space(tabs,tab,j==0?14:6);
+   tab.setTextSize(15);space(tabs,tab,j==0?5:6);
   }
   page(0);
   dialog.setOnKeyListener((d,key,e)->navigate(key,e));
@@ -191,7 +194,7 @@ final class Sheets {
   }
  }
  static void code(Main a){
-  if(a.qr==null)return;a.qr.setImageBitmap(null);if(a.remote==null)return;
+  if(a.qr==null)return;a.qr.setImageBitmap(null);if(a.remote==null||!a.remote.ready())return;
   try{
    BitMatrix bits=new QRCodeWriter().encode("http://"+a.remote.host+"/",BarcodeFormat.QR_CODE,384,384);
    int[] pixels=new int[384*384];for(int i=0;i<pixels.length;i++)pixels[i]=bits.get(i%384,i/384)?0xff091c2a:Color.WHITE;
@@ -216,9 +219,9 @@ final class Sheets {
  }
  void performance(){
   pad();title(root,"性能与网络");
-  TextView stats=label("",13,false);a.add(root,stats,122,4);
+  TextView stats=label("",12,false);a.add(root,stats,130,4);
   String[] keys={"resilient","reconnect","backupLine","weakHd"};
-  String[] labels={"根据卡顿调整缓冲","直播断流自动恢复","重试失败后尝试同台备用线路","超高清频繁卡顿时切换同台高清"};
+  String[] labels={"根据卡顿调整缓冲","直播断流自动恢复","断流后尝试同台备用线路","超高清频繁卡顿时切换同台高清"};
   for(int i=0;i<keys.length;i++){
    String key=keys[i];CheckBox box=new CheckBox(a);box.setTextColor(light);box.setText(labels[i]);
    box.setChecked(a.prefs.getBoolean(key,!key.equals("weakHd")));
@@ -228,7 +231,7 @@ final class Sheets {
    });
    a.add(root,box,33,0);
   }
-  show(580,334,false);
+  show(580,342,false);
   Runnable update=new Runnable(){
    long wall=android.os.SystemClock.elapsedRealtime(),cpu=android.os.Process.getElapsedCpuTime();
    public void run(){

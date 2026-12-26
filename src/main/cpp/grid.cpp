@@ -1,6 +1,6 @@
 #include <jni.h>
 #include <android/bitmap.h>
-#include <unistd.h>
+#include <pthread.h>
 #include <time.h>
 extern "C" {
 #include <libavformat/avformat.h>
@@ -23,6 +23,8 @@ struct Request {
     AVFrame *frame=nullptr;
     bool slot=false;
     static int busy;
+    static pthread_mutex_t lock;
+    static pthread_cond_t available;
     decltype(AVFormatContext::io_open) openInput=nullptr;
     static int openPreview(AVFormatContext *s,AVIOContext **pb,const char *url,int flags,AVDictionary **options){
         // Bound TCP read-ahead even on child HLS segments. Delegate to
@@ -41,19 +43,30 @@ struct Request {
         avcodec_free_context(&decoder);
         av_packet_free(&pkt);
         for(auto &part:extra)av_packet_free(&part);
-        if(slot)__atomic_sub_fetch(&busy,1,__ATOMIC_RELEASE);
+        releaseSlot();
         avformat_close_input(&input);
     }
+    void releaseSlot(){
+        if(!slot)return;
+        pthread_mutex_lock(&lock);
+        slot=false;--busy;
+        pthread_cond_signal(&available);
+        pthread_mutex_unlock(&lock);
+    }
     bool acquire(int limit){
-        if(slot)return true;
-        while(!interrupt(this)){
-            int n=__atomic_load_n(&busy,__ATOMIC_RELAXED);
-            if(n<limit&&__atomic_compare_exchange_n(&busy,&n,n+1,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)){
-                slot=true;return true;
-            }
-            usleep(4000);
+        pthread_mutex_lock(&lock);
+        while(busy>=limit&&!interrupt(this)){
+            timespec until;
+            clock_gettime(CLOCK_REALTIME,&until);
+            until.tv_nsec+=50000000;
+            if(until.tv_nsec>=1000000000){++until.tv_sec;until.tv_nsec-=1000000000;}
+            // Wake as soon as the decoder is free. The timeout only
+            // checks cancellation when another decoder remains busy.
+            pthread_cond_timedwait(&available,&lock,&until);
         }
-        return false;
+        if(!interrupt(this)){++busy;slot=true;}
+        pthread_mutex_unlock(&lock);
+        return slot;
     }
     int convert(JNIEnv *env,jobject bitmap){
         AndroidBitmapInfo info;
@@ -156,7 +169,7 @@ struct Request {
                 if(got!=AVERROR(EAGAIN))break;
             }
             av_frame_free(&frame);avcodec_free_context(&decoder);
-            __atomic_sub_fetch(&busy,1,__ATOMIC_RELEASE);slot=false;
+            releaseSlot();
             for(auto *part:extra)if(part)av_packet_unref(part);
             if(++attempts>=2)break;
         }
@@ -164,7 +177,9 @@ struct Request {
     }
 };
 int Request::busy=0;
-extern "C" JNIEXPORT jint JNICALL Java_tv_lanbo_Guide_grab(JNIEnv *env,jclass,jstring src,jstring ca,
+pthread_mutex_t Request::lock=PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t Request::available=PTHREAD_COND_INITIALIZER;
+extern "C" JNIEXPORT jint JNICALL Java_tv_lanbo_GridService_grab(JNIEnv *env,jclass,jstring src,jstring ca,
     jobject bitmap,jobject flag,jint slots,jboolean low,jint timeout,jboolean fast){
     Request r{(unsigned char*)env->GetDirectBufferAddress(flag),nowMs()+timeout};
     if(!r.cancel||Request::interrupt(&r))return -1;

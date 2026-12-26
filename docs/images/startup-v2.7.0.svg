@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="332" viewBox="0 0 900 332" role="img" aria-labelledby="title desc">
+<title id="title">蓝波直播 v2.7.0 手机起播采样</title>
+<desc id="desc">三个样本分别从选台到播放开始用了 820、1157、1546 毫秒。横条标出加载和播放准备阶段。</desc>
+<rect width="900" height="332" rx="22" fill="#0b2033"/>
+<g font-family="system-ui,sans-serif" fill="#f1f8ff">
+<text x="32" y="48" font-size="25" font-weight="bold">从选台到开始播放</text>
+<text x="860" y="48" text-anchor="end" fill="#62ebd0" font-size="21">v2.7.0 · ARM64 手机</text>
+<g font-size="16"><rect x="190" y="75" width="16" height="16" rx="4" fill="#54e5ce"/><text x="216" y="89">加载</text>
+<rect x="315" y="75" width="16" height="16" rx="4" fill="#82baff"/><text x="342" y="89">播放准备</text>
+<rect x="470" y="75" width="16" height="16" rx="4" fill="#8295aa"/><text x="496" y="89">其他开销</text></g>
+<text x="32" y="137" font-size="18">直播样本 A</text><rect x="190" y="116" width="560" height="30" rx="4" fill="#213b52"/><rect x="190.00" y="116" width="248.15" height="30" fill="#54e5ce"/><rect x="438.15" y="116" width="23.10" height="30" fill="#82baff"/><rect x="461.25" y="116" width="15.75" height="30" fill="#8295aa"/><text x="865" y="138" text-anchor="end" font-size="19">820 ms</text>
+<text x="32" y="193" font-size="18">4K 样本 B</text><rect x="190" y="172" width="560" height="30" rx="4" fill="#213b52"/><rect x="190.00" y="172" width="259.35" height="30" fill="#54e5ce"/><rect x="449.35" y="172" width="143.85" height="30" fill="#82baff"/><rect x="593.20" y="172" width="1.75" height="30" fill="#8295aa"/><text x="865" y="194" text-anchor="end" font-size="19">1157 ms</text>
+<text x="32" y="249" font-size="18">4K 样本 C</text><rect x="190" y="228" width="560" height="30" rx="4" fill="#213b52"/><rect x="190.00" y="228" width="459.90" height="30" fill="#54e5ce"/><rect x="649.90" y="228" width="80.15" height="30" fill="#82baff"/><rect x="730.05" y="228" width="1.05" height="30" fill="#8295aa"/><text x="865" y="250" text-anchor="end" font-size="19">1546 ms</text>
+<text x="32" y="302" font-size="16" fill="#bbcfdd">移动网络实测 · 以 mpv 播放开始事件为终点 · 单次样本，仅供参考</text>
+</g></svg>

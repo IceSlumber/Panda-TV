@@ -15,14 +15,18 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
  final Handler ui=new Handler(Looper.getMainLooper());
  final AudioManager audio;
  final StreamGuard guard;
- int generation;
+ volatile int generation;
+ boolean counted;
+ long loadedAt,openedMs,decodeMs;
  boolean attached,closed,paused,buffering,ready,resume;
  String pending,currentUrl,info="mpv";
  int lastMode=-1;
- boolean compatibility,hasFocus;
+ final ProbePolicy probes=new ProbePolicy();
+ ProbePolicy.Mode probe=ProbePolicy.Mode.LIVE;
+ boolean compatibility,hasFocus,missingTracks;
  final Runnable retryMissing=()->{
   if(!closed&&attached&&ready&&!paused&&!buffering&&!compatibility&&
-      (m.getPropertyString("audio-codec-name")==null||m.getPropertyString("video-codec")==null))retryCompatible();
+      (m.getPropertyString("audio-codec-name")==null||m.getPropertyString("video-codec")==null)){missingTracks=true;retryCompatible();}
  };
  void retryCompatible(){
   compatibility=true;pending=currentUrl;ready=false;buffering=true;
@@ -64,8 +68,8 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   opt("demuxer-max-bytes",guard.policy.base+"MiB");
   opt("demuxer-max-back-bytes","0");opt("demuxer-readahead-secs",small?"2":low?"3":"4");
   opt("vd-lavc-threads",low?"2":"3");opt("audio-buffer","0.12");opt("stream-buffer-size","128KiB");
-  opt("gapless-audio","weak");opt("demuxer-lavf-probesize",low?"2097152":"3145728");
-  opt("demuxer-lavf-analyzeduration",low?"0.90":"1.50");
+  opt("gapless-audio","weak");opt("demuxer-lavf-probesize",ProbePolicy.bytes(probe,low));
+  opt("demuxer-lavf-analyzeduration",ProbePolicy.seconds(probe,low));
   m.init();MPVLib.listener=this;m.observeProperty("paused-for-cache",3);
   SurfaceHolder h=a.surface.getHolder();h.addCallback(this);
   if(h.getSurface().isValid())surfaceCreated(h);
@@ -93,7 +97,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   m.detachSurface();attached=false;
  }
  void load(String url){
-  guard.begin();ui.removeCallbacks(retryMissing);compatibility=false;currentUrl=url;pending=url;paused=ready=resume=false;buffering=true;info="mpv · 正在载入";
+  currentUrl=url;guard.begin(url);ui.removeCallbacks(retryMissing);compatibility=missingTracks=false;pending=url;paused=ready=resume=false;buffering=true;info="mpv · 正在载入";
   a.show("缓冲中",false);
   if(!hasFocus)hasFocus=audio.requestAudioFocus(focus,AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
   startPending();
@@ -105,27 +109,36 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
    lastMode=a.mode();
    m.setPropertyString("hwdec",new String[]{"no","mediacodec-copy","mediacodec,mediacodec-copy"}[lastMode]);
   }
-  if(wideProbe!=compatibility){
-   wideProbe=compatibility;
-   m.setPropertyString("demuxer-lavf-probesize",compatibility?"5000000":a.guide.low?"2097152":"3145728");
-   m.setPropertyString("demuxer-lavf-analyzeduration",compatibility?"0":a.guide.low?"0.90":"1.50");
+  ProbePolicy.Mode next=probes.select(pending,a.replaying!=null,compatibility);
+  // Large HEVC keyframes and sparse audio may exceed the short probe.
+  if(next==ProbePolicy.Mode.QUICK&&guard.policy.heavy)next=ProbePolicy.Mode.LIVE;
+  compatibility=next==ProbePolicy.Mode.WIDE;
+  if(probe!=next){
+   probe=next;
+   m.setPropertyString("demuxer-lavf-probesize",ProbePolicy.bytes(probe,a.guide.low));
+   m.setPropertyString("demuxer-lavf-analyzeduration",ProbePolicy.seconds(probe,a.guide.low));
   }
   generation++;guard.started();awaitingStart=true;
+  counted=false;loadedAt=openedMs=decodeMs=0;
   m.command(new String[]{"loadfile",pending,"replace"});pending=null;play();
  }
- boolean awaitingStart,wideProbe;
+ boolean awaitingStart;
  public void denied(){guard.authError=true;}
  public void update(int id){
   if(id==6||id==8||id==17||id==18||id==21||id==7||id==101||id==102)
-   ui.post(()->{if(!closed)handle(id);});
+   {int token=generation;ui.post(()->{if(!closed&&token==generation)handle(id);});}
  }
  void handle(int id){
   if(id==6){awaitingStart=false;return;}
   if(awaitingStart||!attached||guard.waiting||guard.stopped)return;
+  if(id==8&&loadedAt==0)loadedAt=SystemClock.elapsedRealtime();
   if(id==7){
    int ended=generation;
    ui.postDelayed(()->{
     if(!closed&&attached&&pending==null&&ended==generation&&!guard.waiting&&!guard.stopped&&"yes".equals(m.getPropertyString("idle-active"))){
+     if(!ready&&!paused&&!guard.authError&&probe==ProbePolicy.Mode.QUICK){
+      probes.reject(currentUrl);retryCompatible();return;
+     }
      if(!ready&&!compatibility&&!paused&&!guard.authError&&a.pendingSource==null&&a.replaying!=null){retryCompatible();return;}
      if(a.pendingSource!=null){a.rollback(true);return;}
      if(a.replaying!=null){a.toast("回看已结束或链接不可用，返回直播");a.play(a.pos);return;}
@@ -141,13 +154,25 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
    Double r=m.getPropertyDouble("video-params/aspect");
    if(r!=null&&r>0&&Math.abs(a.ratio-r)>.001){a.ratio=r.floatValue();a.fit();}
    if(id==21){
+    long event=SystemClock.elapsedRealtime();
+    if(!counted&&loadedAt>=guard.startAt&&loadedAt<=event){
+     openedMs=loadedAt-guard.startAt;decodeMs=event-loadedAt;
+    }
     ui.removeCallbacks(guard.confirmBuffer);ready=true;buffering=false;guard.firstFrame();a.commitSource();a.epg.afterFirstFrame();
     String hw=m.getPropertyString("hwdec-current");
     String codec=m.getPropertyString("audio-codec-name");
     ui.removeCallbacks(retryMissing);
-    if(!compatibility&&(codec==null||m.getPropertyString("video-codec")==null))ui.postDelayed(retryMissing,1400);
+    boolean complete=codec!=null&&m.getPropertyString("video-codec")!=null;
+    if(!compatibility&&!complete)ui.postDelayed(retryMissing,800);
+    if(complete&&missingTracks&&compatibility&&a.replaying==null)probes.remember(currentUrl);
+    if(!counted&&complete&&a.replaying==null&&guard.reconnects==0){
+     if(guard.policy.heavy||guard.frameMs>1800){if(!compatibility)probes.reject(currentUrl);}
+     else probes.clean(currentUrl,probe);
+    }
+    counted=true;
+    if(complete)missingTracks=false;
     info="mpv · "+(hw==null||hw.equals("no")?"软件解码":hw)+" · "+(codec==null?"未检测到音轨":codec+" "+m.getPropertyString("audio-params/samplerate")+" Hz");
-    Log.i("LanboMpv","channel="+(a.pos+1)+" "+info+" vo="+m.getPropertyString("current-vo")+" ao="+m.getPropertyString("current-ao")+" ms="+(SystemClock.elapsedRealtime()-a.switched));
+    Log.i("LanboMpv","channel="+(a.pos+1)+" "+info+" probe="+probe+" open="+openedMs+" restart="+decodeMs+" vo="+m.getPropertyString("current-vo")+" ao="+m.getPropertyString("current-ao")+" ms="+(SystemClock.elapsedRealtime()-a.switched));
     a.show(paused?"已暂停":"",!paused);
    }
   }

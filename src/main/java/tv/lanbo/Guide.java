@@ -7,8 +7,7 @@ import android.view.*;
 import android.widget.*;
 import android.util.LruCache;
 import java.util.*;
-import java.nio.ByteBuffer;
-import java.util.concurrent.*;
+import android.content.*;
 
 final class Guide {
  final Main a;
@@ -18,17 +17,9 @@ final class Guide {
  final LruCache<String,Frame> cache;
  static final long TTL=300_000L;
  final int thumbW,thumbH;
- static native int grab(String url,String ca,Bitmap dst,ByteBuffer flag,int slots,boolean low,int timeout,boolean fast);
- static {System.loadLibrary("grid");}
- long opened,protectUntil;
+ long opened;
  final Handler expiry=new Handler(Looper.getMainLooper());
  final Runnable expire=this::expireFrames;
- final Runnable watch=new Runnable(){
-  public void run(){
-   if(!visible||active.isEmpty())return;
-   monitor(false);handler.postDelayed(this,300);
-  }
- };
  void scheduleExpiry(){
   expiry.removeCallbacks(expire);
   long earliest=Long.MAX_VALUE;
@@ -41,52 +32,29 @@ final class Guide {
   for(Map.Entry<String,Frame> item:cache.snapshot().entrySet())
    if(now-item.getValue().time>=TTL)cache.remove(item.getKey());
   if(visible)for(Tile t:tiles)if(t!=null&&t.displayed&&now-t.stamp>=TTL){
-   if(ready==count){burstAt=0;opened=now;monitor(true);}
+   if(ready==count){opened=now;monitor(true);}
    t.image.setImageDrawable(null);t.displayed=false;ready--;t.fallback=false;
    t.state.setText("抓取中…");t.state.setVisibility(View.VISIBLE);
    if(!captureCurrent(t))queue.addLast(t);
   }
   scheduleExpiry();pump();
  }
- void destroy(){cancel();expiry.removeCallbacksAndMessages(null);pool.shutdownNow();}
+ void destroy(){cancel();expiry.removeCallbacksAndMessages(null);disconnect();}
 
  int previousDrops,startDrops;
  void monitor(boolean reset){
   if(a.player==null)return;
   int drops=a.player.drops();
-  if(reset)startDrops=drops;
+  if(reset){startDrops=drops;congested=false;}
   if(!reset&&drops-previousDrops>=3&&ready<count)protect("drops="+(drops-previousDrops));
   previousDrops=drops;
  }
  final Runnable resumePump=this::pump;
  void protect(String cause){
-  long now=SystemClock.elapsedRealtime();
-  if(!visible||now<protectUntil||active.isEmpty()&&queue.isEmpty())return;
-  slowUntil=now+2300;
-  protectUntil=now+1000;
-  android.util.Log.i("LanboGrid","yield "+cause);
-  handler.post(()->{
-   if(!visible)return;
-   for(Shot s:new ArrayList<>(active)){
-    s.stop();
-    if(!s.t.displayed&&!queue.contains(s.t))queue.addLast(s.t);
-   }
-   handler.removeCallbacks(resumePump);handler.postDelayed(resumePump,1030);
-  });
- }
- boolean needsPlayback(){
-  if(a.player==null||!a.player.getPlayWhenReady())return false;
-  StreamGuard g=a.player.guard;
-  if(!g.yielding())return false;
-  // A transient startup pause can outlive the first decoded frame. Only
-  // shorten that grace period with ample playable data, never on a stall.
-  long now=SystemClock.elapsedRealtime();
-  return low||!a.player.isPlaying()||g.waiting||g.policy.stalls>0||g.reconnects>0
-    ||now<g.policy.trimUntil||g.frameMs<=0||now-g.tuneAt-g.frameMs<900
-    ||now-g.lastMove>1800||g.value("demuxer-cache-duration")<2.0;
+  if(visible&&ready<count)congested=true;
  }
  int ready;
- void trim(){cache.trimToSize(visible?9:0);}
+ void trim(){cache.trimToSize(visible?9:0);if(!visible&&Looper.myLooper()==Looper.getMainLooper())disconnect();}
  void captured(){
   ready++;monitor(false);
   if(ready==1||ready==5||ready==count)android.util.Log.i("LanboGrid","page="+(page+1)+" tiles="+ready+" ms="+(SystemClock.elapsedRealtime()-opened)+" dropped="+(previousDrops-startDrops));
@@ -120,9 +88,9 @@ final class Guide {
  final Tile[] tiles=new Tile[9];
  int page,count,cursor; TextView pageLabel;
  volatile boolean visible;
- long slowUntil,burstAt;
+ boolean congested;
  final boolean low,small,tiny;
- final ThreadPoolExecutor pool;
+
  final int connections;
 
  final boolean television;
@@ -138,10 +106,6 @@ final class Guide {
   thumbW=tiny?224:small?256:low?320:384;thumbH=thumbW*9/16;
   cache=new LruCache<>(low?9:18);
   connections=tiny?2:small?3:low?4:9;
-  pool=new ThreadPoolExecutor(connections,connections,8,TimeUnit.SECONDS,new ArrayBlockingQueue<>(9),r->new Thread(()->{
-   android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);r.run();
-  },"GridShot"));
-  pool.allowCoreThreadTimeOut(true);
  }
  static class Frame {
   final Bitmap image;
@@ -157,14 +121,14 @@ final class Guide {
  }
  void close(){
   if(!visible)return;
-  visible=false;cancel();if(low)cache.trimToSize(9);pageLabel=null;a.panel.setVisibility(View.GONE);a.panel.removeAllViews();Arrays.fill(tiles,null);
+  visible=false;cancel();if(low){cache.trimToSize(9);disconnect();}pageLabel=null;a.panel.setVisibility(View.GONE);a.panel.removeAllViews();Arrays.fill(tiles,null);
  }
  TextView control(String title,Runnable run){
   TextView v=Sheets.button(a,title,false,run);v.setTextSize(13);int pad=dp(a.root.getWidth()<dp(650)?7:10);v.setPadding(pad,0,pad,0);
   return v;
  }
  void open(int index){
-  cancel();burstAt=0;monitor(true);opened=SystemClock.elapsedRealtime();ready=0;visible=true;page=index/9;cursor=index%9;count=Math.min(9,a.channels.size()-page*9);
+  cancel();monitor(true);opened=SystemClock.elapsedRealtime();ready=0;visible=true;page=index/9;cursor=index%9;count=Math.min(9,a.channels.size()-page*9);
   LinearLayout p=a.panel;p.removeAllViews();p.bringToFront();p.setVisibility(0);
   p.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));p.setGravity(Gravity.CENTER_HORIZONTAL);
   p.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff123449,0xff071424,0xff0a1f31}));
@@ -217,7 +181,7 @@ final class Guide {
   }
   scheduleExpiry();
   tiles[cursor].requestFocus();tiles[cursor].highlight(true);updatePrograms();
-  handler.post(resumePump);
+  pump();
 
  }
  void updatePrograms(){
@@ -320,31 +284,14 @@ final class Guide {
  void pump(){
   handler.removeCallbacks(resumePump);
   if(!visible||queue.isEmpty())return;
-  if(SystemClock.elapsedRealtime()<protectUntil||needsPlayback()){
-   handler.postDelayed(resumePump,260);return;
-  }
-  // Cache level can persist long after the interruption. Use current
-  // playback health to ramp back up, without increasing decoder concurrency.
+  // Start immediately. Only limit new work under actual pressure,
+  // never abort a running shot to wait for the playback cache.
   int allowed=connections;
-  long now=SystemClock.elapsedRealtime();
-  if(now<slowUntil){
-   allowed=1;handler.postDelayed(resumePump,slowUntil-now);
-  }else if(a.player!=null&&a.player.getPlayWhenReady()){
-   StreamGuard guard=a.player.guard;
-   double reserve=guard.buffer;
-   if(active.isEmpty()||reserve<0.9)reserve=guard.value("demuxer-cache-duration");
-   if(guard.policy.lowSamples>0||now<guard.policy.trimUntil)allowed=Math.min(2,allowed);
-   else if(reserve<0.9)allowed=Math.min(allowed,low?2:5);
-   else if(reserve<2.0){
-    double rate=guard.value("video-bitrate"),speed=guard.value("cache-speed");
-    if(rate>0&&speed>=0&&speed*8<rate*0.9)allowed=Math.min(allowed,low?2:4);
-   }
-  }
-  // Stagger connection setup so a single origin with a small accept
-  // queue does not lose the last few connections to a TCP retransmit.
-  if(allowed>4){
-   if(burstAt==0)burstAt=now+55;
-   if(now<burstAt){allowed=4;handler.postDelayed(resumePump,burstAt-now);}
+  if(congested||a.player!=null&&(a.player.buffering||a.player.guard.waiting||
+      SystemClock.elapsedRealtime()<a.player.guard.policy.trimUntil))allowed=Math.min(allowed,2);
+  else if(a.player!=null&&a.player.isPlaying()&&a.player.guard.highApplied){
+   double seconds=a.player.guard.buffer;
+   if(seconds>=0&&seconds<2.0)allowed=Math.min(allowed,3);
   }
   int remaining=queue.size();
   while(visible&&active.size()<allowed&&!queue.isEmpty()&&remaining-- > 0){
@@ -383,34 +330,87 @@ final class Guide {
   }
   return green*3>total||solid==total;
  }
- class Shot implements Runnable {
+ // Keep service replies separate from the page handler. A page change
+ // cancels requests, but still allows late bitmaps to be released.
+ int serial;
+ Messenger worker;
+ ServiceConnection binding;
+ final Handler ipc=new Handler(Looper.getMainLooper(),this::reply);
+ final Messenger client=new Messenger(ipc);
+ final Runnable idle=this::disconnect;
+ boolean reply(Message m){
+  if(m.what!=GridService.RESULT)return true;
+  Bitmap b=m.obj instanceof Bitmap?(Bitmap)m.obj:null;
+  for(Shot shot:active)if(shot.id==m.arg1){
+   shot.sent=false;shot.finish(b,m.arg2);return true;
+  }
+  if(b!=null)b.recycle();
+  return true;
+ }
+ void disconnect(){
+  ipc.removeCallbacks(idle);
+  if(binding!=null){
+   try{a.unbindService(binding);}catch(IllegalArgumentException ignored){}
+   binding=null;worker=null;
+  }
+ }
+ void lost(ServiceConnection old){
+  if(binding!=old)return;
+  disconnect();
+  for(Shot s:new ArrayList<>(active)){
+   s.sent=false;s.finish(null,-20);
+  }
+ }
+ void connect(){
+  ipc.removeCallbacks(idle);
+  if(binding!=null)return;
+  ServiceConnection link=new ServiceConnection(){
+   public void onServiceConnected(ComponentName name,IBinder binder){
+    if(binding!=this)return;
+    worker=new Messenger(binder);
+    for(Shot s:new ArrayList<>(active))s.send();
+   }
+   public void onServiceDisconnected(ComponentName name){lost(this);}
+   public void onBindingDied(ComponentName name){lost(this);}
+   public void onNullBinding(ComponentName name){lost(this);}
+  };
+  binding=link;
+  try{
+   Intent intent=new Intent(a,GridService.class).putExtra("connections",connections);
+   if(a.bindService(intent,link,Context.BIND_AUTO_CREATE|Context.BIND_NOT_FOREGROUND))return;
+  }catch(RuntimeException ignored){}
+  ipc.post(()->lost(link));
+ }
+ class Shot {
   final Tile t;
-  final ByteBuffer flag=ByteBuffer.allocateDirect(1);
-  final int pageNumber=page+1;
+  final int id=++serial,pageNumber=page+1;
   final long started=SystemClock.elapsedRealtime();
-  final int timeout;
   final boolean fast;
-  volatile boolean done;
-  Shot(Tile t){this.t=t;fast=!t.fallback;timeout=fast?3100:4200;}
+  boolean sent,done;
+  final Runnable timeout=()->finish(null,-20);
+  Shot(Tile t){this.t=t;fast=!t.fallback;}
   void start(){
-   if(active.size()==1){handler.removeCallbacks(watch);handler.postDelayed(watch,300);}
-   pool.execute(this);
+   connect();
+   handler.postDelayed(timeout,fast?4400:5600);
+   if(worker!=null)send();
+  }
+  void send(){
+   if(done||sent)return;
+   Message m=Message.obtain(null,GridService.START,id,thumbW);
+   m.replyTo=client;
+   Bundle b=m.getData();b.putString("url",t.url);b.putBoolean("low",low);b.putBoolean("fast",fast);
+   try{worker.send(m);sent=true;}
+   catch(RemoteException|RuntimeException ex){handler.post(()->finish(null,-20));}
   }
   void stop(){
-   done=true;flag.put(0,(byte)1);active.remove(this);pool.remove(this);
-  }
-  public void run(){
-   if(done)return;
-   Bitmap b=null;int status=-1;
-   try{
-    b=Bitmap.createBitmap(thumbW,thumbH,Bitmap.Config.RGB_565);
-    status=grab(t.url,new java.io.File(a.getFilesDir(),"mpv-ca.pem").getPath(),b,flag,low?1:2,low,timeout,fast);
-    if(status==1&&damaged(b))status=-12;
-   }catch(RuntimeException|OutOfMemoryError ignored){status=-1;}
-   if(status!=1||done){if(b!=null)b.recycle();b=null;}
-   if(done)return;
-   final Bitmap result=b;final int code=status;
-   handler.post(()->finish(result,code));
+   done=true;active.remove(this);handler.removeCallbacks(timeout);
+   if(sent&&worker!=null){
+    Message m=Message.obtain(null,GridService.CANCEL,id,0);m.replyTo=client;
+    try{worker.send(m);}catch(RemoteException|RuntimeException ignored){}
+   }
+   if(active.isEmpty()){
+    ipc.removeCallbacks(idle);ipc.postDelayed(idle,low?1500:4000);
+   }
   }
   void finish(Bitmap b,int code){
    if(done||!visible||tiles[t.slot]!=t){if(b!=null)b.recycle();return;}

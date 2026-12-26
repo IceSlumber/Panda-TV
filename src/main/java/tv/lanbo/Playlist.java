@@ -9,8 +9,8 @@ final class Playlist {
   final String name,url,group;
   String tvg="",template="";
   int days=7,customDays=7;
-  String custom="";
-  boolean declared,automatic;
+  String custom="",aspectKey;
+  boolean declared,automatic,duplicate;
   void detect(String mode){
    if(declared||!mode.isEmpty()||days==0)return;
    URI uri=URI.create(url);
@@ -87,6 +87,15 @@ final class Playlist {
  static boolean valid(String s){
   if(s==null||s.indexOf("://")<0)return false;
   try{ URI u=new URI(s); return u.getHost()!=null && ("http".equalsIgnoreCase(u.getScheme())||"https".equalsIgnoreCase(u.getScheme())||"rtsp".equalsIgnoreCase(u.getScheme())); }catch(Exception e){return false;}
+ }
+ // Compute once on the loading worker rather than scanning the playlist
+ // on every remote-control press. Preserve the existing aspect-key format.
+ static void markDuplicates(List<Channel> list){
+  HashMap<String,Channel> seen=new HashMap<>();
+  for(Channel c:list){
+   Channel previous=seen.put(c.group+"\n"+c.name,c);
+   if(previous!=null)c.duplicate=previous.duplicate=true;
+  }
  }
  static List<Channel> parse(String data,String base)throws Exception{
   ArrayList<Channel> out=new ArrayList<>();

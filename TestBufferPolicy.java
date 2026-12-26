@@ -23,6 +23,34 @@ public class TestBufferPolicy {
    b.reset(60000);assert b.level==0&&b.stalls==0;
    assert b.limit(116000)==b.base;
   }
+  phone.observe(3840,2160,-1);
+  assert phone.limit(120000)==32&&phone.ahead()==8;
+  phone.stress(120100);assert phone.limit(120100)==36;
+  phone.trim(121000);assert phone.limit(122000)==8;
+  phone.reset(183000);assert !phone.heavy&&phone.limit(183000)==16;
+  small.observe(1920,1080,20000000);assert small.heavy&&small.limit(183000)<=16;
+  tiny.observe(3840,2160,36000000);assert tiny.limit(183000)<=8;
+  assert BufferPolicy.starved(6500,4500,true,0.01);
+  assert !BufferPolicy.starved(6500,3000,true,0.01);
+  assert !BufferPolicy.starved(8000,7000,true,0.5);
+  assert !BufferPolicy.starved(8000,7000,false,0);
+  assert BufferPolicy.highName("卫视 4k")&&BufferPolicy.highName("超高清")&&!BufferPolicy.highName("CCTV4");
+  phone.reset(200000);phone.observe(0,0,32000000);
+  assert phone.recoveryWait().equals("0.65")&&phone.limit(200000)==32;
+  phone.level=1;
+  assert phone.recoveryWait().equals("0.65");
+  phone.level=0;
+  phone.stress(201000);assert phone.recoveryWait().equals("1.8");
+  phone.reset(210000);phone.observe(3840,2160,36000000);
+  assert phone.recoveryWait().equals("0.65")&&phone.ahead()==8;
+  assert phone.limit(210000)==36;
+  phone.observe(3840,2160,34000000);assert phone.limit(210001)==36;
+  for(int k=0;k<10;k++)phone.observe(0,0,17000000);
+  assert phone.limit(210100)<=24;
+  phone.observe(0,0,200000000);assert phone.limit(210101)==40;
+  assert BufferPolicy.starved(3500,3500,true,0);
+  assert !BufferPolicy.starved(3499,3500,true,0);
+  assert !BufferPolicy.starved(8000,6000,true,-1);
   int[] delays={500,1000,2000,4000,8000,15000,15000};
   for(int n=0;n<delays.length;n++)assert BufferPolicy.delay(n)==delays[n];
   assert BufferPolicy.archiveOrFile("https://example.org/a.MP4?auth=1");
@@ -35,6 +63,38 @@ public class TestBufferPolicy {
   assert Playlist.hdIndex(list,list.get(0))==2;
   list.add(new Playlist.Channel("A","https://example.org/alt","HD"));
   assert Playlist.hdIndex(list,list.get(0))==-1;
+  list.add(new Playlist.Channel("A","https://example.org/third","other"));
+  Playlist.markDuplicates(list);
+  assert list.get(1).duplicate==false&&list.get(3).duplicate==false;
+  list.add(new Playlist.Channel("A","https://example.org/fourth","HD"));
+  Playlist.markDuplicates(list);
+  assert list.get(3).duplicate&&list.get(5).duplicate&&!list.get(4).duplicate;
+  ListStress.check(tiny,small);
   System.out.println("Buffer tiers, backoff, recovery and memory pressure OK");
+ }
+}
+
+class ListStress {
+ static void check(BufferPolicy tiny,BufferPolicy small){
+  java.util.ArrayList<Playlist.Channel> large=new java.util.ArrayList<>(15000);
+  for(int n=0;n<15000;n++)large.add(new Playlist.Channel("Ch"+n,"https://example.org/"+n,"TV"));
+  large.get(0).tvg="first";
+  large.set(14999,new Playlist.Channel("Ch0","https://example.org/other","TV"));
+  Playlist.markDuplicates(large);
+  int duplicates=0;
+  for(Playlist.Channel c:large)if(c.duplicate)duplicates++;
+  assert duplicates==2;
+  for(int i=0;i<1000;i++){
+   long now=300000+i*1000;
+   for(BufferPolicy b:new BufferPolicy[]{tiny,small}){
+    b.reset(now);
+    assert b.stalls==0&&!b.heavy&&b.level==0;
+    if(i%2==0)b.observe(3840,2160,35000000);
+    if(i%3==0)b.stress(now+100);
+    if(i%100==0)b.trim(now+200);
+    assert b.limit(now+500)<=(b==tiny?8:16);
+   }
+  }
+  System.out.println("15000 channels, 1000 low-memory tune cycles OK");
  }
 }

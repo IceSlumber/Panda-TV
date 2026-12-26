@@ -2,29 +2,22 @@ package tv.lanbo;
 
 import android.app.AlertDialog;
 import android.os.*;
-import android.util.Xml;
 import android.widget.*;
 import java.util.*;
 import java.io.*;
 import java.net.*;
 import java.util.concurrent.*;
-import java.util.zip.GZIPInputStream;
 import java.text.SimpleDateFormat;
-import org.xmlpull.v1.XmlPullParser;
 import org.json.*;
-import org.mozilla.javascript.Context;
-import org.mozilla.javascript.Scriptable;
-import org.mozilla.javascript.Function;
 
 final class Epg {
  final Main a;
  final Handler ui=new Handler(Looper.getMainLooper());
- final ExecutorService worker=Executors.newSingleThreadExecutor();
+ final ExecutorService worker=Main.transientWorker();
 
  final TimeZone zone=TimeZone.getTimeZone("Asia/Shanghai");
  final SimpleDateFormat clock=new SimpleDateFormat("HH:mm",Locale.US);
  final SimpleDateFormat stamp=new SimpleDateFormat("MM-dd HH:mm",Locale.US);
- final SimpleDateFormat date=new SimpleDateFormat("yyyyMMddHHmmss",Locale.US);
  List<List<Show>> rows=Collections.emptyList();
  final String[] labels={"宝儿 EPG","epg.pw","自定义 XMLTV"};
  final String[] endpoints={"https://baoer.org.cn/e.xml.gz","https://epg.pw/xmltv/epg_CN.xml.gz"};
@@ -42,7 +35,7 @@ final class Epg {
   Show(long s,long e,String t){start=s;end=e;title=t;}
  }
  Epg(Main main){
-  a=main;clock.setTimeZone(zone);stamp.setTimeZone(zone);date.setTimeZone(zone);
+  a=main;clock.setTimeZone(zone);stamp.setTimeZone(zone);
   prefs=a.getSharedPreferences("xmltv",0);index=new File(a.getCacheDir(),"epg-v3.bin");sources=new GuideSources(this);
  }
  int primary(){return prefs.getInt("primary",0);}
@@ -132,11 +125,10 @@ final class Epg {
       if(gen!=generation)return;
       if(!hist&&id!=first&&!fallback)break;
       String url=id==3?"https://baoer.org.cn/x.xml.gz":id==2?address:endpoints[id];
-      File tmp=new File(a.getCacheDir(),"xmltv-"+System.nanoTime()+".part");
       try{
        if(!force)waitForPlayback(gen);
-       download(url,tmp,gen,!force);
-       List<List<Show>> fresh=parse(tmp,channels,id,gen,!force);
+       List<List<Show>> fresh=fetch(url,channels,id,gen,!force);
+       if(gen!=generation)return;
        if(hist){
         boolean past=false;
         for(List<Show> l:fresh)if(!l.isEmpty()&&l.get(0).start<midnight()){past=true;break;}
@@ -153,7 +145,6 @@ final class Epg {
        final List<List<Show>> partial=data;final String partialName=from;
        ui.post(()->{if(gen==generation){rows=partial;last=now;provider=partialName;changed();}});
       }catch(Exception e){android.util.Log.w("LanboEPG","provider "+id+" "+e.getClass().getSimpleName());}
-      finally{tmp.delete();}
      }
      if(!ok)issue=hist?"七天源暂不可用，显示本机记录":"更新失败，保留原数据";
      else if(hist)issue="历史节目已更新";
@@ -177,13 +168,22 @@ final class Epg {
    SystemClock.sleep(300);
   }
  }
- void download(String url,File tmp,int gen,boolean background)throws Exception{
-  HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
-  c.setConnectTimeout(6500);c.setReadTimeout(12000);c.setRequestProperty("Accept-Encoding","identity");
-  try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(tmp)){
-   byte[] buf=new byte[16384];int n,total=0;
-   while((n=in.read(buf))!=-1){if((total+=n)>32000000||generation!=gen)throw new IOException();if(background&&a.deferWork())waitForPlayback(gen);out.write(buf,0,n);}
-  }finally{c.disconnect();}
+ List<List<Show>> fetch(String url,List<Playlist.Channel> channels,int source,int gen,boolean background)throws Exception{
+  return DataPipe.call(a,DataPipe.EPG,p->{
+   p.send(url);p.out.writeInt(source);p.out.writeInt(gen);p.out.writeBoolean(background);
+   p.out.writeInt(channels.size());
+   for(Playlist.Channel c:channels){p.send(c.name);p.send(c.tvg);}
+   p.out.flush();
+   List<List<Show>> fresh=new ArrayList<>(channels.size());
+   for(int i=0;i<channels.size();i++){
+    int n=p.in.readInt();
+    if(n<0||n>4800||gen!=generation)throw new IOException();
+    List<Show> row=new ArrayList<>(n);
+    for(int k=0;k<n;k++)row.add(new Show(p.in.readLong(),p.in.readLong(),p.get()));
+    fresh.add(row);
+   }
+   return fresh;
+  });
  }
  List<List<Show>> merge(List<List<Show>> old,List<List<Show>> fresh,boolean hist){
   List<List<Show>> result=new ArrayList<>();long now=System.currentTimeMillis();
@@ -213,71 +213,6 @@ final class Epg {
   }catch(Exception ignored){}finally{tmp.delete();}
  }
  String status(){return (loading?"刷新中  ":error.isEmpty()?"":error+"  ")+(last==0?"暂无当天缓存":provider+" · "+coverage(rows)+"/"+rows.size()+" 台 · "+stamp.format(new Date(last)));}
- long time(String s,int source)throws Exception{
-  long t=date.parse(s.substring(0,14)).getTime();
-  if(source==1||s.length()<20)return t;
-  String off=s.substring(14).trim();
-  if(off.length()!=5)return t;
-  int minutes=(Integer.parseInt(off.substring(1,3))*60+Integer.parseInt(off.substring(3)))*(off.startsWith("-")?-1:1);
-  return t+(480-minutes)*60000L;
- }
- InputStream open(File f)throws IOException{
-  BufferedInputStream b=new BufferedInputStream(new FileInputStream(f),32768);b.mark(2);boolean gz=b.read()==31&&b.read()==139;b.reset();
-  try{return gz?new GZIPInputStream(b,32768):b;}catch(IOException e){b.close();throw e;}
- }
- List<List<Show>> parse(File file,List<Playlist.Channel> channels,int source,int gen,boolean background)throws Exception{
-  JSONArray names=new JSONArray(),labels=new JSONArray(),ids=new JSONArray(),tvg=new JSONArray();
-  for(Playlist.Channel c:channels){names.put(c.name);tvg.put(c.tvg);}
-  Map<String,List<Show>> map=new HashMap<>();
-  JSONArray matches=null;long now=System.currentTimeMillis();
-  // Baoer interleaves channel definitions and shows. Discover all labels first.
-  for(int pass=0;pass<2;pass++){
-   try(InputStream stream=open(file)){
-    XmlPullParser x=Xml.newPullParser();x.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false);x.setInput(stream,"UTF-8");
-    String id=null,start=null,end=null;List<Show> bucket=null;int events=0;
-    for(int ev=x.next();ev!=XmlPullParser.END_DOCUMENT;ev=x.next()){
-     if(++events>4000000||gen!=generation)throw new IOException();
-     if(background&&(events&2047)==0&&a.deferWork())waitForPlayback(gen);
-     if(ev==XmlPullParser.END_TAG){if("programme".equals(x.getName()))bucket=null;if("channel".equals(x.getName()))id=null;continue;}
-     if(ev!=XmlPullParser.START_TAG)continue;
-     String tag=x.getName();
-     if(pass==0){
-      if("channel".equals(tag))id=x.getAttributeValue(null,"id");
-      if("display-name".equals(tag)&&id!=null){ids.put(id);labels.put(x.nextText());id=null;}
-     }else if("programme".equals(tag)){
-      bucket=map.get(x.getAttributeValue(null,"channel"));if(bucket==null)continue;start=x.getAttributeValue(null,"start");end=x.getAttributeValue(null,"stop");
-     }else if("title".equals(tag)&&bucket!=null){
-      String title=x.nextText().trim();
-      try{long s=time(start,source),e=time(end,source);
-       if(s<e&&e>now-7*DAY&&s<now+36*HOUR&&!title.isEmpty()&&bucket.size()<4800)bucket.add(new Show(s,e,title));
-      }catch(Exception ignored){}
-      bucket=null;
-     }
-    }
-   }
-   if(pass==0){
-    Context cx=Context.enter();cx.setOptimizationLevel(-1);
-    try{
-     Scriptable scope=cx.initSafeStandardObjects();cx.evaluateString(scope,a.read(a.getAssets().open("epg.js")),"epg.js",1,null);
-     Function fn=(Function)scope.get("match",scope);
-     matches=new JSONArray(Context.toString(fn.call(cx,scope,scope,new Object[]{names.toString(),labels.toString(),ids.toString(),tvg.toString()})));
-    }finally{Context.exit();}
-    for(int i=0;i<ids.length();i++)if(matches.getJSONArray(i).length()>0)map.put(ids.getString(i),new ArrayList<>());
-   }
-  }
-  List<List<Show>> out=new ArrayList<>();int[] score=new int[channels.size()];
-  for(int i=0;i<channels.size();i++)out.add(Collections.emptyList());
-  for(int i=0;i<ids.length();i++){
-   List<Show> row=map.get(ids.getString(i));if(row==null||row.isEmpty())continue;
-   int bonus=0;for(Show s:row)if(s.start<=now&&s.end>now){bonus=100;break;}
-   JSONArray m=matches.getJSONArray(i);
-   for(int j=0;j<m.length();j++){
-    JSONArray pair=m.getJSONArray(j);int k=pair.getInt(0),rank=bonus+pair.getInt(1);
-    if(rank>score[k]){score[k]=rank;out.set(k,row);}
-   }
-  }
-  return out;
- }
  List<Show> row(int i){
   return i>=0&&i<rows.size()?rows.get(i):Collections.emptyList();
  }
