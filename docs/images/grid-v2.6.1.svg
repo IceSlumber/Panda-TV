@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 332" width="860" height="332" role="img" aria-labelledby="title desc">
+<title id="title">4K 直播中九宫格整页加载耗时</title>
+<desc id="desc">四轮分别为 2897、1054、2113、785 毫秒。平均 1712 毫秒。</desc>
+<rect width="860" height="332" rx="20" fill="#0c2032"/>
+<g font-family="system-ui,sans-serif" fill="#f2f9ff">
+<text x="34" y="48" font-size="25" font-weight="700">4K 直播 · 9 张预览全部显示</text>
+<text x="820" y="48" font-size="23" text-anchor="end" fill="#62ebd0">平均 1.71 秒</text>
+<text x="34" y="103" font-size="18">第 1 轮</text>
+<rect x="129" y="84" width="570" height="24" rx="6" fill="#213c52"/>
+<rect x="129" y="84" width="550.43" height="24" rx="6" fill="#79bafa"/>
+<text x="820" y="103" font-size="18" text-anchor="end">2.897 秒</text>
+<text x="34" y="151" font-size="18">第 2 轮</text>
+<rect x="129" y="132" width="570" height="24" rx="6" fill="#213c52"/>
+<rect x="129" y="132" width="200.26" height="24" rx="6" fill="#60e7ce"/>
+<text x="820" y="151" font-size="18" text-anchor="end">1.054 秒</text>
+<text x="34" y="199" font-size="18">第 3 轮</text>
+<rect x="129" y="180" width="570" height="24" rx="6" fill="#213c52"/>
+<rect x="129" y="180" width="401.47" height="24" rx="6" fill="#79bafa"/>
+<text x="820" y="199" font-size="18" text-anchor="end">2.113 秒</text>
+<text x="34" y="247" font-size="18">第 4 轮</text>
+<rect x="129" y="228" width="570" height="24" rx="6" fill="#213c52"/>
+<rect x="129" y="228" width="149.15" height="24" rx="6" fill="#60e7ce"/>
+<text x="820" y="247" font-size="18" text-anchor="end">0.785 秒</text>
+<path d="M509 70 V263" stroke="#f2f9ff" stroke-dasharray="5 5" stroke-width="1.5"/>
+<text x="509" y="284" text-anchor="middle" font-size="16">2 秒</text>
+<text x="34" y="308" fill="#aec8db" font-size="16">ARM64 手机 · HEVC 3840 × 2160 · 同页强制刷新 · 移动网络</text>
+</g></svg>

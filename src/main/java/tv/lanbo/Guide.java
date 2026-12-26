@@ -18,7 +18,7 @@ final class Guide {
  final LruCache<String,Frame> cache;
  static final long TTL=300_000L;
  final int thumbW,thumbH;
- static native int grab(String url,String ca,Bitmap dst,ByteBuffer flag,int slots,boolean low,int timeout);
+ static native int grab(String url,String ca,Bitmap dst,ByteBuffer flag,int slots,boolean low,int timeout,boolean fast);
  static {System.loadLibrary("grid");}
  long opened,protectUntil;
  final Handler expiry=new Handler(Looper.getMainLooper());
@@ -41,7 +41,7 @@ final class Guide {
   for(Map.Entry<String,Frame> item:cache.snapshot().entrySet())
    if(now-item.getValue().time>=TTL)cache.remove(item.getKey());
   if(visible)for(Tile t:tiles)if(t!=null&&t.displayed&&now-t.stamp>=TTL){
-   if(ready==count){opened=now;monitor(true);}
+   if(ready==count){burstAt=0;opened=now;monitor(true);}
    t.image.setImageDrawable(null);t.displayed=false;ready--;t.fallback=false;
    t.state.setText("抓取中…");t.state.setVisibility(View.VISIBLE);
    if(!captureCurrent(t))queue.addLast(t);
@@ -62,7 +62,7 @@ final class Guide {
  void protect(String cause){
   long now=SystemClock.elapsedRealtime();
   if(!visible||now<protectUntil||active.isEmpty()&&queue.isEmpty())return;
-  parallel=1;
+  slowUntil=now+2300;
   protectUntil=now+1000;
   android.util.Log.i("LanboGrid","yield "+cause);
   handler.post(()->{
@@ -76,13 +76,20 @@ final class Guide {
  }
  boolean needsPlayback(){
   if(a.player==null||!a.player.getPlayWhenReady())return false;
-  return a.player.guard.yielding();
+  StreamGuard g=a.player.guard;
+  if(!g.yielding())return false;
+  // A transient startup pause can outlive the first decoded frame. Only
+  // shorten that grace period with ample playable data, never on a stall.
+  long now=SystemClock.elapsedRealtime();
+  return low||!a.player.isPlaying()||g.waiting||g.policy.stalls>0||g.reconnects>0
+    ||now<g.policy.trimUntil||g.frameMs<=0||now-g.tuneAt-g.frameMs<900
+    ||now-g.lastMove>1800||g.value("demuxer-cache-duration")<2.0;
  }
  int ready;
  void trim(){cache.trimToSize(visible?9:0);}
  void captured(){
   ready++;monitor(false);
-  if(ready==1||ready==count)android.util.Log.i("LanboGrid","page="+(page+1)+" tiles="+ready+" ms="+(SystemClock.elapsedRealtime()-opened)+" dropped="+(previousDrops-startDrops));
+  if(ready==1||ready==5||ready==count)android.util.Log.i("LanboGrid","page="+(page+1)+" tiles="+ready+" ms="+(SystemClock.elapsedRealtime()-opened)+" dropped="+(previousDrops-startDrops));
  }
  void remember(Tile t,Bitmap image){
   Bitmap small=null;
@@ -113,7 +120,7 @@ final class Guide {
  final Tile[] tiles=new Tile[9];
  int page,count,cursor; TextView pageLabel;
  volatile boolean visible;
- int parallel;
+ long slowUntil,burstAt;
  final boolean low,small,tiny;
  final ThreadPoolExecutor pool;
  final int connections;
@@ -130,7 +137,7 @@ final class Guide {
   low=small||television||Runtime.getRuntime().availableProcessors()<=4;
   thumbW=tiny?224:small?256:low?320:384;thumbH=thumbW*9/16;
   cache=new LruCache<>(low?9:18);
-  connections=tiny?1:small?2:low?3:5;
+  connections=tiny?2:small?3:low?4:9;
   pool=new ThreadPoolExecutor(connections,connections,8,TimeUnit.SECONDS,new ArrayBlockingQueue<>(9),r->new Thread(()->{
    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);r.run();
   },"GridShot"));
@@ -157,7 +164,7 @@ final class Guide {
   return v;
  }
  void open(int index){
-  cancel();parallel=connections;monitor(true);opened=SystemClock.elapsedRealtime();ready=0;visible=true;page=index/9;cursor=index%9;count=Math.min(9,a.channels.size()-page*9);
+  cancel();burstAt=0;monitor(true);opened=SystemClock.elapsedRealtime();ready=0;visible=true;page=index/9;cursor=index%9;count=Math.min(9,a.channels.size()-page*9);
   LinearLayout p=a.panel;p.removeAllViews();p.bringToFront();p.setVisibility(0);
   p.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));p.setGravity(Gravity.CENTER_HORIZONTAL);
   p.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff123449,0xff071424,0xff0a1f31}));
@@ -202,12 +209,15 @@ final class Guide {
     long age=f==null?Long.MAX_VALUE:SystemClock.elapsedRealtime()-f.time;
     if(age<TTL)t.display(f);else if(f!=null)cache.remove(t.url);
     if(captureCurrent(t)||t.displayed)continue;
-    if(i==cursor)queue.addFirst(t);else queue.add(t);
+    // Start any full-resolution UHD preview in the first wave.
+    Playlist.Channel c=a.channels.get(t.index);
+    if(i==cursor||t.url.equals(c.url)&&c.name.toUpperCase(Locale.ROOT).endsWith("4K"))queue.addFirst(t);
+    else queue.add(t);
    }
   }
   scheduleExpiry();
   tiles[cursor].requestFocus();tiles[cursor].highlight(true);updatePrograms();
-  handler.postDelayed(resumePump,low?115:45);
+  handler.post(resumePump);
 
  }
  void updatePrograms(){
@@ -232,12 +242,11 @@ final class Guide {
  }
  // Only resolve a substitute for a visible UHD tile. Playback always uses the original index.
  String previewUrl(Playlist.Channel c){
-  if(!low)return c.url;
   String name=c.name.toUpperCase(Locale.ROOT).replace(" ","");
   if(!name.endsWith("4K")&&!name.endsWith("8K"))return c.url;
   int hd=Playlist.hdIndex(a.channels,c);
   if(hd>=0)return a.channels.get(hd).url;
-  return "";
+  return low?"":c.url;
  }
  class Tile extends FrameLayout{
   boolean fallback,displayed,ring;
@@ -314,7 +323,29 @@ final class Guide {
   if(SystemClock.elapsedRealtime()<protectUntil||needsPlayback()){
    handler.postDelayed(resumePump,260);return;
   }
-  int allowed=a.player!=null&&a.player.guard.applied>0?1:parallel;
+  // Cache level can persist long after the interruption. Use current
+  // playback health to ramp back up, without increasing decoder concurrency.
+  int allowed=connections;
+  long now=SystemClock.elapsedRealtime();
+  if(now<slowUntil){
+   allowed=1;handler.postDelayed(resumePump,slowUntil-now);
+  }else if(a.player!=null&&a.player.getPlayWhenReady()){
+   StreamGuard guard=a.player.guard;
+   double reserve=guard.buffer;
+   if(active.isEmpty()||reserve<0.9)reserve=guard.value("demuxer-cache-duration");
+   if(guard.policy.lowSamples>0||now<guard.policy.trimUntil)allowed=Math.min(2,allowed);
+   else if(reserve<0.9)allowed=Math.min(allowed,low?2:5);
+   else if(reserve<2.0){
+    double rate=guard.value("video-bitrate"),speed=guard.value("cache-speed");
+    if(rate>0&&speed>=0&&speed*8<rate*0.9)allowed=Math.min(allowed,low?2:4);
+   }
+  }
+  // Stagger connection setup so a single origin with a small accept
+  // queue does not lose the last few connections to a TCP retransmit.
+  if(allowed>4){
+   if(burstAt==0)burstAt=now+55;
+   if(now<burstAt){allowed=4;handler.postDelayed(resumePump,burstAt-now);}
+  }
   int remaining=queue.size();
   while(visible&&active.size()<allowed&&!queue.isEmpty()&&remaining-- > 0){
    Tile tile=queue.remove();
@@ -332,29 +363,35 @@ final class Guide {
  // Check for large uniform strips of uninitialized YUV data, not ordinary green scenery.
  static boolean damaged(Bitmap image){
   if(image==null)return true;
-  int w=image.getWidth(),h=image.getHeight(),solid=0,green=0,total=0;
+  int w=image.getWidth(),h=image.getHeight(),solid=0,green=0,total=0,bands=0;
   int[] line=new int[w];
   for(int y=2;y<h;y+=4){
    image.getPixels(line,0,w,0,y,w,1);
-   int run=0;
+   int run=0,longest=0;
    for(int x=2;x<w;x+=4){
     int p=line[x],r=Color.red(p),g=Color.green(p),b=Color.blue(p);
     total++;
     if(r+g+b<10||Color.alpha(p)==0)solid++;
     if(g>=85&&r<22&&b<22){
-     green++;if(++run>=w/8)return true;
+     green++;longest=Math.max(longest,++run);
     }else run=0;
    }
+   // Require a broad strip on consecutive rows. A green logo or a
+   // vertical colour bar is valid content, not a damaged half-frame.
+   bands=longest>=w/8?bands+1:0;
+   if(bands>=3)return true;
   }
-  return green*12>total||solid==total;
+  return green*3>total||solid==total;
  }
  class Shot implements Runnable {
   final Tile t;
   final ByteBuffer flag=ByteBuffer.allocateDirect(1);
   final int pageNumber=page+1;
+  final long started=SystemClock.elapsedRealtime();
   final int timeout;
+  final boolean fast;
   volatile boolean done;
-  Shot(Tile t){this.t=t;timeout=t.fallback?4200:2600;}
+  Shot(Tile t){this.t=t;fast=!t.fallback;timeout=fast?3100:4200;}
   void start(){
    if(active.size()==1){handler.removeCallbacks(watch);handler.postDelayed(watch,300);}
    pool.execute(this);
@@ -367,7 +404,7 @@ final class Guide {
    Bitmap b=null;int status=-1;
    try{
     b=Bitmap.createBitmap(thumbW,thumbH,Bitmap.Config.RGB_565);
-    status=grab(t.url,new java.io.File(a.getFilesDir(),"mpv-ca.pem").getPath(),b,flag,low?1:2,low,timeout);
+    status=grab(t.url,new java.io.File(a.getFilesDir(),"mpv-ca.pem").getPath(),b,flag,low?1:2,low,timeout,fast);
     if(status==1&&damaged(b))status=-12;
    }catch(RuntimeException|OutOfMemoryError ignored){status=-1;}
    if(status!=1||done){if(b!=null)b.recycle();b=null;}
@@ -378,9 +415,9 @@ final class Guide {
   void finish(Bitmap b,int code){
    if(done||!visible||tiles[t.slot]!=t){if(b!=null)b.recycle();return;}
    stop();
-   android.util.Log.i("LanboGrid","page="+pageNumber+" index="+(t.index+1)+" result="+code);
+   android.util.Log.i("LanboGrid","page="+pageNumber+" index="+(t.index+1)+" result="+code+" ms="+(SystemClock.elapsedRealtime()-started)+" retry="+!fast);
    if(b!=null)remember(t,b);
-   else if(!t.fallback&&(code==-7||code==-2||code<=-12)){
+   else if(!t.fallback&&(code==-7||code==-3||code==-2||code<=-12)){
     t.fallback=true;t.state.setText("重新取帧…");queue.addLast(t);
    }else t.state.setText("暂无预览 · 可选台");
    handler.post(resumePump);
