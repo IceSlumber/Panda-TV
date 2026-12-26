@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>蓝波直播 · 局域网遥控器</title>
+<style>
+:root{color-scheme:dark;--bg:#080f1c;--card:#111d2f;--line:#24354c;--text:#f0f5ff;--muted:#99adc5;--green:#62efd0;--blue:#20354d}
+*{box-sizing:border-box}body{margin:auto;max-width:1240px;padding:0 30px 28px;background:radial-gradient(ellipse at 12% 0,#122644,transparent 55%),var(--bg);color:var(--text);font:15px/1.5 system-ui,"Microsoft Yahei",sans-serif;min-height:100vh}
+[hidden]{display:none!important}header,.row,.head,nav,.brand,.right,.controls,.tag,.entry{display:flex;align-items:center;gap:10px}
+header,.head{justify-content:space-between}header{height:83px}.brand{font-size:21px;font-weight:700;letter-spacing:1px}.brand small{padding-left:15px;margin-left:5px;border-left:1px solid #40516a;letter-spacing:2px}
+svg{flex:none;vertical-align:middle}.tag{font-size:13px;color:#ffcf91;gap:7px}.tag:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}.tag.ok{color:var(--green)}
+small,p,#count,.quiet{font-size:13px;font-weight:400;color:var(--muted)}h1,h2,p,h3{margin:0}h2{font-size:18px}h3{font-size:15px}p{margin:6px 0 12px;overflow-wrap:anywhere}a{color:var(--green)}
+button,select,input{font:inherit;border:1px solid #324860;color:var(--text);background:var(--blue);border-radius:11px;padding:10px 14px;min-width:0}
+button{white-space:nowrap;font-weight:550;cursor:pointer;transition:background .15s}button:disabled{opacity:.55;cursor:default}button:hover:not(:disabled){background:#2a4560}button:active{transform:translateY(1px)}
+:focus-visible{outline:2px solid var(--green);outline-offset:2px}input,select{display:block;width:100%;background:#0b1626}input::placeholder{color:#879db7}.hot,.hot:hover:not(:disabled){color:#092937;background:var(--green);border-color:transparent}.hot:hover{filter:brightness(1.06)}
+#main{display:grid;grid-template-columns:minmax(408px,.96fr) minmax(0,1.21fr);gap:18px;align-items:start}
+section{background:var(--card);border:1px solid var(--line);border-radius:21px;padding:23px;min-width:0}
+.hero{position:relative;overflow:hidden;isolation:isolate;background:linear-gradient(119deg,#163f5c,#133452 57%,#174362);border-color:#2b526d;padding:23px 25px}
+.wave{position:absolute;right:0;top:0;width:66%;height:100%;z-index:-1;opacity:.57}.live{color:#80f5dd;display:flex;align-items:center;gap:9px;font-size:13px;letter-spacing:2px;font-weight:600}
+#number{font:600 13px ui-monospace,monospace;letter-spacing:1px;color:#cce6f5}h1{font-size:34px;letter-spacing:.5px;margin:6px 0 2px;line-height:1.32}
+h1,#program,#next,#channelTitle,.entry strong,.entry small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#program{font-size:17px}#next{min-height:20px;margin:5px 0 19px;color:#bad2e2}.controls button{flex:1;font-size:14px;padding:11px 4px}
+.controls button:not(.hot){background:#122d47cf;border-color:#497086}.controls button:hover{filter:brightness(1.14)}
+.controls svg{margin-right:7px;width:16px;height:16px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-width:2;stroke-linejoin:round}
+#settings{margin-top:16px;padding-top:12px}nav{border-bottom:1px solid var(--line);margin-bottom:19px;gap:15px}
+nav button,.plain{background:none;border:none;font-size:14px;color:var(--muted);padding:12px 4px;border-radius:0}
+nav button{border-bottom:2px solid transparent}nav .active{color:var(--green);border-color:var(--green)}nav button:hover:not(:disabled),.plain:hover:not(:disabled){background:none;color:white}
+.plain{padding:4px 0;color:var(--green);font-size:13px}.plain:disabled{color:var(--muted);opacity:1}
+hr{border:none;border-top:1px solid var(--line);margin:16px 0}.rail{display:flex;background:#091524;gap:1px;border-radius:24px;padding:4px;margin:9px 0 5px}.rail button{background:none;border:0;border-radius:20px;font-size:13px;color:#b8c9dc;padding:8px 0;flex:1}
+.rail button:nth-child(2){flex:1.65}.rail .chosen,.rail .chosen:hover:not(:disabled){background:#235357;color:#80ffe1}
+#channelTitle{max-width:72%}#detail{margin-bottom:0}#picture .row{margin-top:10px}.row select,.row input{flex:1}.row{font-size:14px}
+#channels{grid-column:2;grid-row:1;display:flex;flex-direction:column;height:clamp(650px,calc(100vh - 110px),920px)}
+.search{position:relative;margin:17px 0}.search svg{position:absolute;left:14px;top:14px;stroke:#93adc6;fill:none}.search input{padding-left:42px}
+#list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;overflow:auto;align-content:start;scrollbar-width:thin;scrollbar-color:#3d5a74 transparent;padding:3px;margin:-3px}
+#list button{display:grid;grid-template-columns:33px minmax(0,1fr);column-gap:10px;align-items:center;background:#17283d;border:1px solid transparent;text-align:left;padding:12px 10px;row-gap:3px}
+#list button:hover{background:#20384f}#list button.chosen{background:#123c43;border-color:#3ab99f;color:var(--green)}
+#list em{grid-row:span 2;font:500 13px ui-monospace,monospace;text-align:center;color:#91adc9}#list button.chosen em{color:var(--green)}
+#list span,#list small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#list .chosen small{color:#b2d8d6}
+#msg:not(:empty){background:#43301c;color:#ffda9e;border-radius:12px;padding:10px 14px;margin-bottom:14px}#login{margin-bottom:15px}
+#saved,#guideList{margin-top:10px;max-height:310px;overflow:auto}.entry{border-top:1px solid var(--line);padding:13px 0;gap:8px}
+.entry>div{flex:1;min-width:0}.entry strong,.entry small{display:block}.entry button{padding:7px 10px;font-size:13px}.current{color:var(--green)}
+#editor label{display:block;margin:12px 0 6px;color:#c6d6e6;font-size:13px}#editor .row{margin:14px 0 0}.danger{color:#ffb2a8}
+#mobile{display:none}#source{overflow-wrap:anywhere}.side{min-width:0}#toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);background:#d2fff3;color:#0b3029;border-radius:12px;padding:11px 20px;box-shadow:0 6px 32px #0005;max-width:90vw;z-index:2}
+@media(max-width:1000px){body{padding:0 16px 18px}#main{gap:12px;grid-template-columns:minmax(365px,1fr) minmax(0,1.14fr)}section{padding:18px}#list button{grid-template-columns:22px minmax(0,1fr);gap:3px 6px}}
+@media(max-width:800px){body{max-width:650px;padding:0 13px 28px}header{height:63px}.brand{font-size:18px}.brand svg{width:31px}.brand small{display:none}#main{display:block}section{padding:16px;border-radius:17px}.hero{padding:17px 18px}h1{font-size:28px}#program{font-size:16px}#next{margin-bottom:13px}.controls{gap:7px}.controls svg{margin-right:4px}#mobile{display:block}nav{justify-content:space-between;margin-bottom:15px;gap:4px}nav button{padding:10px 0;font-size:14px}#settings{margin-top:12px;padding-top:6px}#channels{height:auto;margin-top:12px}#main:not(.browse) #channels,.browse #settings>div{display:none}.browse #settings{border:none;padding:0 7px;background:none}.browse nav{margin:0}.browse #channels{margin-top:9px}#list{overflow:visible}#list button{font-size:14px;padding:10px 7px}#list small{font-size:12px}.search{margin:12px 0}input,select{font-size:16px}.rail button{font-size:12px;padding:11px 0}#channelTitle{font-size:14px;max-width:65%}.entry button{padding:9px}.row button{padding:11px 10px}.row{gap:7px}#saved,#guideList{max-height:none}}
+@media(max-width:370px){#list{grid-template-columns:1fr}.controls svg{display:none}.row{flex-wrap:wrap}.rail{display:grid;grid-template-columns:repeat(3,1fr);border-radius:15px}.rail button{padding:7px 0}.entry{flex-wrap:wrap}.entry>div{flex-basis:100%}}
+#guide input[type=checkbox]{display:inline;width:auto;accent-color:var(--green)}
+#guide select,#xml,#guide .head{margin:9px 0}#guide .head{flex-wrap:wrap;font-size:14px}
+#days{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin:9px 0}#days button{font-size:12px;padding:9px 0}
+#shows{max-height:267px;overflow:auto;margin-top:6px}#shows>*{display:block;white-space:normal;overflow-wrap:anywhere;margin:0;width:100%;text-align:left;padding:9px 4px;font-size:13px;border-bottom:1px solid var(--line)}
+#stage{overflow-wrap:anywhere}
+</style>
+<header><div class="brand"><svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#184965"/><path d="M9 8L27 20 9 32Z" fill="#549aff"/><path d="M17 8L35 20 17 32Z" fill="#60eed1"/></svg>蓝波直播<small>局域网遥控器</small></div><div class="tag" id="link">正在连接</div></header>
+<div id="msg" role="status"></div><div id="toast" role="status" hidden></div>
+<section id="login"><p>请保持播放器在前台，并连接到同一局域网。</p><button class="hot" id="go">重新连接</button></section>
+<main id="main" hidden><div class="side">
+<section class="hero">
+<svg class="wave" viewBox="0 0 300 260" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="o"><stop stop-color="#4bc1ff" stop-opacity="0"/><stop offset="1" stop-color="#62efd0"/></linearGradient></defs><g fill="none" stroke="url(#o)" id="waves"></g></svg>
+<div class="head"><div class="live" id="live"><svg width="17" height="16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M2 6v5m4-9v12m4-10v8m4-6v4"/></svg><span id="stage">正在播放</span></div><span id="number"></span></div>
+<h1 id="now"></h1><div id="program"></div><p id="next"></p>
+<div class="controls"><button onclick="send('prev')"><svg viewBox="0 0 20 20"><path d="M4 4v12m12-12L7 10l9 6Z"/></svg>上一台</button><button class="hot" onclick="send('retry')"><svg viewBox="0 0 20 20"><path d="M4 6a7 7 0 1 1 0 8M4 2v5h5"/></svg>重新播放</button><button onclick="send('next')"><svg viewBox="0 0 20 20"><path d="M16 4v12M4 4l9 6-9 6Z"/></svg>下一台</button></div>
+</section>
+<section id="settings">
+<nav><button id="mobile" data-tab="channels">频道</button><button data-tab="picture">画面与解码</button><button data-tab="sources">节目源</button><button data-tab="guide">节目表</button></nav>
+<div id="picture"><h3>全局画面比例</h3><div class="rail" id="ratios"></div><small>适用于所有跟随全局设置的频道</small><hr>
+<div class="head"><h3 id="channelTitle">当前频道比例</h3><button class="plain" id="follow" onclick="changeLocal(-1)">跟随全局</button></div>
+<div class="rail" id="local"></div><small id="localHint"></small><hr>
+<h3>mpv 解码</h3><div class="row"><select id="mode" aria-label="mpv 解码"><option value="2">自动硬解优先</option><option value="1">兼容硬解</option><option value="0">软件解码</option></select><button onclick="send('mode',$('mode').value)">应用并重播</button></div><p id="detail"></p></div>
+<div id="sources" hidden>
+<div class="head"><h2>我的节目源</h2><button class="plain" onclick="edit()">＋ 添加节目源</button></div>
+<p>当前使用　<span id="source"></span></p>
+<div id="editor" hidden>
+<div class="head"><h3 id="editTitle"></h3><button class="plain" onclick="cancelEdit()">取消</button></div>
+<label for="name">节目源名称</label><input id="name" maxlength="48" placeholder="例如 家庭直播" autocomplete="off">
+<label for="url">链接</label><input id="url" type="url" maxlength="4096" placeholder="https://…" autocomplete="off">
+<label for="type">类型</label><select id="type"><option value="list">频道订阅 · M3U / TXT</option><option value="direct">单路直播 · HLS / RTSP 等</option></select>
+<div class="row"><button onclick="save(false)">仅保存</button><button class="hot" onclick="save(true)">保存并切换</button><button class="plain danger" id="del">删除</button></div><hr>
+</div>
+<div id="saved"></div>
+<div class="head"><small>点击编辑查看完整网址 · 仅在可信网络使用</small><button class="plain" id="refresh" onclick="send('refresh')">刷新当前源</button></div>
+</div>
+<div id="guide" hidden>
+<div class="head"><h2>节目表</h2><button class="plain" onclick="send('epg')">立即更新</button></div>
+<p id="coverage"></p><div class="head"><h3 id="gChannel"></h3><button onclick="send('retry')" class="plain">返回直播</button></div>
+<div class="head"><strong>七天回看</strong><button class="plain" id="ruleOpen" onclick="editRule()">回看设置</button></div>
+<div id="ruleEditor" hidden>
+<label for="rule">当前频道的回看地址或追加参数</label>
+<input id="rule" maxlength="4096" autocomplete="off" placeholder="填写服务商提供的模板，留空恢复订阅">
+<label for="ruleDays">可回看天数（1 至 7）</label><input id="ruleDays" type="number" min="1" max="7" value="7">
+<p>Unix 秒使用 {start}、{end}、{duration}。北京时间使用 {startCN}、{endCN}（年月日时分秒，共 14 位）。以 ? 开头可向直播地址追加参数。需要服务商提供录像和对应规则。</p>
+<div class="row"><button class="hot" onclick="saveRule()">保存回看设置</button><button onclick="closeRule()">取消</button></div>
+</div>
+<div id="days"></div><small id="history"></small><div id="shows"></div><hr>
+
+<div class="head"><h3>我的节目表源</h3><button class="plain" onclick="editGuide()">＋ 添加节目表源</button></div>
+<div id="guideEditor" hidden>
+<div class="head"><h3 id="guideTitle"></h3><button class="plain" onclick="cancelGuide()">取消</button></div>
+<label for="guideName">节目表名称</label><input id="guideName" maxlength="48" placeholder="例如 家庭节目表" autocomplete="off">
+<label for="xml">XMLTV 订阅网址</label><input type="url" id="xml" maxlength="4096" placeholder="https://… 支持 XML 或 XML.GZ" autocomplete="off">
+<div class="row"><button id="guideOnly" onclick="saveGuide(false)">仅保存</button><button class="hot" id="guideApply" onclick="saveGuide(true)">保存并切换</button><button class="plain danger" id="guideDelete">删除</button></div><hr>
+</div>
+<div id="guideList"></div>
+<p>开启故障切换时，缺台或更新失败会依次尝试宝儿 EPG 和 epg.pw，跳过首选源。</p>
+<div class="head"><label><input type="checkbox" id="auto"> 自动更新</label><label><input type="checkbox" id="fallback"> 故障切换</label></div>
+<div class="head"><button class="hot" onclick="send('guideSave','',{auto:$('auto').checked,backup:$('fallback').checked})">保存并更新</button>
+<button class="plain" onclick="if(confirm('清除节目表缓存？'))send('guideClear')">清除缓存</button>
+<a href="/epg.json" target="_blank" rel="noopener">JSON</a></div></div></section></div>
+<section id="channels"><div class="head"><h2>频道列表</h2><span id="count"></span></div><div class="search"><svg width="19" height="19" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="m12 12 5 5"/></svg><input id="search" type="search" aria-label="搜索频道" placeholder="搜索频道、节目名或序号" oninput="draw()"></div><div id="list"></div></section></main>
+<script>
+const $=id=>document.getElementById(id);
+const text=(tag,s)=>{const el=document.createElement(tag);el.textContent=s;return el};
+for(let i=0;i<22;i++){
+ const p=document.createElementNS('http://www.w3.org/2000/svg','path');
+ p.setAttribute('d','M0 '+(130+i*3)+' C155 '+(214-i*7)+' 190 '+(9+i*10)+' 330 '+(50+i*4));
+ p.setAttribute('opacity','.42');$('waves').append(p)
+}
+let state,timer,seq=0,editId='',lastSettings='picture',toastTimer;
+const compact=matchMedia('(max-width:800px)');
+function tab(key){
+ if(key==="guide")setTimeout(schedule,0);
+ if(key!=='channels')lastSettings=key;
+ $('main').classList.toggle('browse',key==='channels');
+ document.querySelectorAll('nav button').forEach(t=>{
+  let on=t.dataset.tab===key;t.classList.toggle('active',on);t.setAttribute('aria-pressed',String(on));
+  if(t.dataset.tab!=='channels')$(t.dataset.tab).hidden=!on
+ });
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
+tab(compact.matches?'channels':'picture');
+compact.addListener(()=>tab(compact.matches&&!$('editor').hidden?'sources':compact.matches?'channels':lastSettings));
+function toast(message){
+ clearTimeout(toastTimer);$('toast').textContent=message;$('toast').hidden=false;
+ toastTimer=setTimeout(()=>$('toast').hidden=true,2500)
+}
+let sourceRead=0,guideRead=0,guideId='';
+async function linkFor(e,guide){
+ const data=await request(JSON.stringify({op:'editLink',id:e.id,guide}),false,true);
+ if(!data.url)throw Error();
+ return {...e,...data}
+}
+function cancelGuide(){
+ guideRead++;guideId='';$('xml').value='';$('guideName').value='';$('guideEditor').hidden=true
+}
+async function editGuide(e){
+ const read=++guideRead;
+ if(e){
+  try{e=await linkFor(e,true)}catch(err){if(read===guideRead)toast('读取节目表网址失败，请重试');return}
+  if(read!==guideRead)return
+ }
+ guideId=e?e.id:'';
+ const active=!!e&&e.id===state.guide.activeId;
+ $('guideEditor').hidden=false;$('guideTitle').textContent=e?'编辑节目表源':'添加节目表源';
+ $('guideName').value=e?e.name:'';$('xml').value=e?e.url:'';
+ $('guideOnly').hidden=active;$('guideApply').textContent=active?'保存并更新':'保存并切换';
+ $('guideDelete').hidden=!e||active;
+ $('guideDelete').onclick=()=>{if(confirm('删除节目表源「'+e.name+'」？'))send('guideSourceDelete',e.id)};
+ $('guideName').focus()
+}
+function saveGuide(use){
+ const name=$('guideName').value.trim(),url=$('xml').value.trim();
+ if(!name||!url){toast('请填写名称和节目表网址');return}
+ send('guideSourceSave','',{id:guideId,name,url,use})
+}
+function guideList(g){
+ const list=$('guideList');list.textContent='';
+ for(const e of g.sources){
+  const row=document.createElement('div'),info=document.createElement('div'),active=g.activeId===e.id;
+  row.className='entry';info.append(text('strong',e.name),text('small',(e.builtin?'内置':'XMLTV')+' · '+e.host));
+  if(active)info.className='current';
+  const use=text('button',active?'首选':'切换');use.disabled=active;use.onclick=()=>send('guideSourceUse',e.id);
+  row.append(info,use);
+  if(!e.builtin){const edit=text('button','编辑');edit.onclick=()=>editGuide(e);row.append(edit)}
+  list.append(row)
+ }
+}
+function cancelEdit(){sourceRead++;editId='';$('url').value='';$('name').value='';$('editor').hidden=true}
+async function edit(e){
+ const read=++sourceRead;
+ if(e){
+  try{e=await linkFor(e,false)}catch(err){if(read===sourceRead)toast('读取订阅网址失败，请重试');return}
+  if(read!==sourceRead)return
+ }
+ editId=e?e.id:'';$('editTitle').textContent=e?'编辑节目源':'添加节目源';$('editor').hidden=false;
+ $('name').value=e?e.name:'';$('url').value=e?e.url:'';$('type').value=e&&e.direct?'direct':'list';
+ $('url').placeholder=e?'留空保留原链接':'https://…';
+ $('del').hidden=!e||editId===state.activeId;
+ $('del').onclick=()=>{if(confirm('确定删除「'+e.name+'」？'))send('sourceDelete',e.id)};
+ $('name').focus()
+}
+function save(use){
+ const name=$('name').value.trim(),url=$('url').value.trim();
+ if(!name){toast('请填写节目源名称');$('name').focus();return}
+ if(!url&&!editId){toast('请填写节目源链接');$('url').focus();return}
+ send('sourceSave','',{id:editId,name,url,direct:$('type').value==='direct',use})
+}
+function sources(s){
+ let list=$('saved');list.textContent='';
+ for(const e of s.sources){
+  const row=document.createElement('div'),info=document.createElement('div'),active=e.id===s.activeId;
+  row.className='entry';info.append(text('strong',e.name),text('small',(e.direct?'直播':'订阅')+' · '+e.host));
+  const change=text('button',active?'使用中':'切换'),modify=text('button','编辑');
+  if(active)info.className='current';
+  change.disabled=active||s.loading;change.onclick=()=>send('sourceUse',e.id);modify.onclick=()=>edit(e);
+  row.append(info,change,modify);list.append(row)
+ }
+ if(!s.sources.length)list.append(text('p','还没有保存的节目源。请先添加名称和链接。'));
+ $('refresh').disabled=s.loading||!s.activeId
+}
+let ruleKey='';
+function closeRule(){ruleKey='';$('rule').value='';$('ruleEditor').hidden=true}
+async function editRule(){
+ const key=state.channelKey;
+ try{
+  const data=await request(JSON.stringify({op:'editLink',replay:true,channelKey:key}),false,true);
+  if(key!==state.channelKey||typeof data.rule!=='string')throw Error();
+  ruleKey=key;$('rule').value=data.rule;$('ruleDays').value=data.days;$('ruleEditor').hidden=false
+ }catch(e){toast('请核对频道后重新打开回看设置')}
+}
+function saveRule(){
+ const days=Number($('ruleDays').value);
+ if(!Number.isInteger(days)||days<1||days>7){toast('请填写 1 至 7 天');return}
+ send('replayRule','',{channelKey:ruleKey,rule:$('rule').value.trim(),days})
+}
+let day=0,token=0,optionsDirty=false,scheduleRetry;
+for(const id of ['auto','fallback'])$(id).onchange=()=>optionsDirty=true;
+const china=t=>new Date(t+28800000).toISOString();
+for(let i=0;i<7;i++){
+ let b=text('button',i===0?'今天':i===1?'昨天':china(Date.now()-i*86400000).slice(5,10).replace('-','/'));
+ b.onclick=()=>{day=i;if(i)send('guideHistory');else if(state)$('history').textContent=state.guide.replayInfo;schedule()};$('days').append(b)
+}
+async function schedule(){
+ if(!state||$('guide').hidden)return;
+ const id=++token,key=state.channelKey;
+ Array.from($('days').children).forEach((b,i)=>b.classList.toggle('hot',day===i));
+ $('gChannel').textContent=state.channels[state.pos]||'暂无频道';
+ clearTimeout(scheduleRetry);scheduleRetry=null;
+ try{
+  const data=await request(JSON.stringify({op:'schedule',day}),false,true);if(token!==id||key!==state.channelKey)return;
+  let list=$('shows');list.textContent='';
+  if(data.key!==key){poll(0);return}
+  if(!data.items.length){list.append(text('p','暂无该日记录'));return}
+  for(const [start,end,title,can] of data.items){
+   const live=start<=Date.now()&&end>Date.now();
+   let el=text(can?'button':'p',china(start).slice(11,16)+'　'+(can?'▶ 回看':live?'直播中':end<=Date.now()?'已播':'预告')+'　'+title);
+   if(can)el.onclick=()=>send('replay',String(start),{channelKey:key});
+   if(live)el.className='current';list.append(el);
+   if(live)list.scrollTop=el.offsetTop-list.firstChild.offsetTop
+  }
+ }catch(e){if(id===token){$('shows').textContent='正在恢复节目表连接…';scheduleRetry=setTimeout(()=>{if(!document.hidden&&id===token)schedule()},4500)}}
+}
+const labels=['原始','铺满屏幕','16:9','4:3','1:1','21:9'];
+function changeLocal(i){if(state&&state.channelKey)send('localAspect',String(i))}
+for(const id of ['local','ratios'])labels.forEach((s,i)=>{
+ let b=text('button',s);b.onclick=()=>id==='local'?changeLocal(i):send('aspect',String(i));$(id).append(b)
+});
+function draw(){
+ if(!state)return;let q=$('search').value.trim().toLowerCase(),list=$('list'),scroll=list.scrollTop;list.textContent='';
+ state.channels.forEach((name,i)=>{
+  let pair=state.epg[i]||[],title=[i+1,name,...pair].join(' ');if(!title.toLowerCase().includes(q))return;
+  let b=document.createElement('button');b.append(text('em',String(i+1).padStart(2,'0')),text('span',name),text('small',pair[0]||'暂无节目单'));b.title=title;
+  if(i===state.pos)b.className='chosen';b.onclick=()=>send('play',String(i));list.append(b)
+ });$('count').textContent=list.childElementCount+' / '+state.channels.length+' 台';if(!list.childElementCount)list.append(text('p','没有匹配的频道'));list.scrollTop=q?0:scroll
+}
+let failures=0,pending=false,command=false,controller,started=0;
+const queue=[];
+function poll(delay){clearTimeout(timer);if(!document.hidden)timer=setTimeout(()=>send(),delay)}
+function resume(){
+ if(document.hidden){clearTimeout(timer);return}
+ if(pending&&Date.now()-started>9000)controller?.abort();
+ if(!pending)poll(0);if(scheduleRetry&&!$('guide').hidden)schedule()
+}
+document.addEventListener('visibilitychange',resume);
+window.addEventListener('online',resume);
+window.addEventListener('pageshow',resume);
+window.addEventListener('focus',resume);
+async function request(body,write,independent=false){
+ const serial=seq;
+ for(let attempt=0;attempt<2;attempt++){
+  if(!independent&&serial!==seq)throw Error();
+  const ctrl=new AbortController();if(!independent)controller=ctrl;
+  const limit=setTimeout(()=>ctrl.abort(),write?7500:5500);
+  try{
+   const r=await fetch('/api',{signal:ctrl.signal,cache:'no-store',method:'POST',headers:{'Content-Type':'application/json'},body});
+   if(!r.ok)throw Error();
+   return await r.json()
+  }catch(e){
+   if(attempt||document.hidden||!independent&&serial!==seq)throw e;
+   await new Promise(resolve=>setTimeout(resolve,220))
+  }finally{clearTimeout(limit)}
+ }
+}
+async function send(op='status',value='',extra={}){
+ const write=op!=='status';
+ if(write&&!state)return;
+ if(pending&&!write)return;
+ if(command){
+  if(queue.length>=6){toast('操作较快，请稍候');return}
+  if(op.startsWith('guideSource')||['sourceSave','sourceDelete','sourceUse','load','refresh','mode'].includes(op)){toast('正在处理，请稍候');return}
+  if(op==='localAspect'){toast('请等频道切换完成');return}
+  queue.push([op,value,extra]);return
+ }
+ if(pending)controller?.abort();
+ pending=true;command=write;started=Date.now();
+ clearTimeout(timer);const current=++seq;
+ const requestId=write?Date.now().toString(36)+'-'+Math.random().toString(36).slice(2):'';
+ try{
+  const payload={op,value,channelKey:state?.channelKey,...extra,instance:state?.instance,requestId};
+  let s=await request(JSON.stringify(payload),write);
+  if(s.restart&&current===seq){
+   const fresh=await request('{"op":"status"}',false);
+   if(current!==seq)return;
+   // Only repeat absolute settings after an explicit rejection, never a relative action.
+   if(['aspect','mode','guideSave'].includes(op)&&fresh.instance){
+    payload.instance=fresh.instance;
+    s=await request(JSON.stringify(payload),true)
+   }else{queue.length=0;toast(s.error);op='status';s=fresh}
+  }
+  if(current!==seq)return;
+  if(!s.error&&!Array.isArray(s.channels))throw Error();
+  failures=0;poll(s.guide?.busy||s.loading||s.stage==='缓冲中'?1100:6500);
+  if(s.error){queue.length=0;toast(s.error);poll(0);return}
+  if(op==='sourceSave'||op==='sourceDelete'){cancelEdit();toast(op==='sourceDelete'?'已删除':'节目源已保存')}
+  if(op==='sourceUse')cancelEdit();
+  if(op==='guideSourceSave'||op==='guideSourceDelete'){cancelGuide();toast(op==='guideSourceSave'?'节目表源已保存':'已删除')}
+  if(op==='guideSourceUse'){cancelGuide();toast('已切换首选节目表源')}
+  if(op==='epg')toast('已请求更新节目表');
+  if(op==='mode')toast('已应用解码设置');
+  if(!state||state.activeId!==s.activeId||state.loading!==s.loading||JSON.stringify(state.sources)!==JSON.stringify(s.sources))sources(s);
+  $('stage').textContent=s.stage;
+  document.querySelectorAll('.controls button').forEach(b=>b.disabled=!s.channels.length);
+  if(!state&&!s.channels.length)tab('sources');
+  if(state&&state.activeId!==s.activeId)$('search').value='';
+  $('login').hidden=true;$('main').hidden=false;$('msg').textContent=s.message;
+  $('link').className='ok';$('link').textContent='已连接';$('number').textContent=s.channels.length?'CH '+String(s.pos+1).padStart(2,'0'):'';
+  $('now').textContent=s.channels[s.pos]||'尚未添加频道';$('detail').textContent=s.audio;$('source').textContent=s.source;
+  const g=s.guide;
+  if(!state||state.guide.activeId!==g.activeId||JSON.stringify(state.guide.sources)!==JSON.stringify(g.sources))guideList(g);
+  if(op==='guideSave'){optionsDirty=false;toast('节目表设置已保存')}
+  if(!optionsDirty){$('auto').checked=g.auto;$('fallback').checked=g.backup}
+  $('coverage').textContent='当前数据 · '+s.epgStatus+' · 缓存 '+g.kb+' KB';
+  if(op==='replayRule'){closeRule();toast('回看设置已保存')}
+  if(ruleKey&&ruleKey!==s.channelKey)closeRule();
+  $('ruleOpen').disabled=!s.channelKey||s.loading;
+  $('history').textContent=(day&&g.history?g.history+' · ':'')+g.replayInfo;
+  if(!state||state.instance!==s.instance||state.channelKey!==s.channelKey||state.guide.busy!==g.busy||state.guide.replayInfo!==g.replayInfo||op==='replayRule'||op==='guideClear'||state.epgStatus!==s.epgStatus)setTimeout(schedule,0);
+  let pair=s.epg[s.pos]||[];
+  $('program').textContent=s.replayAt?china(s.replayAt).slice(5,16).replace('T',' ')+'　'+s.stage.slice(5):pair[0]||'暂无节目单';
+  $('next').textContent=s.replayAt?(pair[0]?'正在直播　'+pair[0]:''):pair[1]?'下档　'+pair[1]:'';
+  if(!state||state.mode!==s.mode)$('mode').value=s.mode;
+  const follow=s.localAspect<0;
+  $('channelTitle').textContent=(s.channels[s.pos]||'当前频道')+' · 当前频道比例';
+  $('follow').disabled=follow;$('follow').textContent=follow?'已跟随全局':'恢复跟随全局';
+  $('localHint').textContent=follow?'当前使用全局比例，点选后将单独记忆':'仅此频道使用 '+labels[s.localAspect];
+  [...$('local').children].forEach((b,i)=>{let active=i===(follow?s.aspect:s.localAspect);b.classList.toggle('chosen',active);b.setAttribute('aria-pressed',String(active));b.disabled=!s.channelKey});
+  [...$('ratios').children].forEach((b,i)=>{b.classList.toggle('chosen',i===s.aspect);b.setAttribute('aria-pressed',String(i===s.aspect))});
+  let redraw=!state||state.pos!==s.pos||JSON.stringify(state.epg)!==JSON.stringify(s.epg)||JSON.stringify(state.channels)!==JSON.stringify(s.channels);state=s;if(redraw)draw()
+ }catch(e){
+  if(current!==seq)return;
+  failures++;queue.length=0;
+  $('link').className='';$('link').textContent='正在重连…';
+  if(!state||failures>=3)$('login').hidden=false;
+  if(command)$('msg').textContent='尚未确认操作结果，重连后请检查。';
+  poll(Math.min(8000,700*Math.pow(2,Math.min(failures-1,4))))
+ }finally{if(current===seq){pending=false;command=false;if(queue.length)send(...queue.shift())}}
+}
+$('go').onclick=()=>{if(!command){controller?.abort();seq++;pending=false;send()}};send()
+</script></html>

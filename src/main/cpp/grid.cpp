@@ -1,0 +1,144 @@
+#include <jni.h>
+#include <android/bitmap.h>
+#include <unistd.h>
+#include <time.h>
+extern "C" {
+#include <libavformat/avformat.h>
+#include <libavcodec/avcodec.h>
+#include <libswscale/swscale.h>
+}
+
+static int64_t nowMs(){
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    return int64_t(t.tv_sec)*1000+t.tv_nsec/1000000;
+}
+struct Request {
+    unsigned char *cancel;
+    int64_t deadline;
+    AVFormatContext *input=nullptr;
+    AVPacket *pkt=nullptr;
+    AVCodecContext *decoder=nullptr;
+    AVFrame *frame=nullptr;
+    bool slot=false;
+    static int busy;
+    static int interrupt(void* p){
+        auto *r=static_cast<Request*>(p);
+        return __atomic_load_n(r->cancel,__ATOMIC_ACQUIRE)||nowMs()>=r->deadline;
+    }
+    ~Request(){
+        av_frame_free(&frame);
+        avcodec_free_context(&decoder);
+        av_packet_free(&pkt);
+        if(slot)__atomic_sub_fetch(&busy,1,__ATOMIC_RELEASE);
+        avformat_close_input(&input);
+    }
+    bool acquire(int limit){
+        if(slot)return true;
+        while(!interrupt(this)){
+            int n=__atomic_load_n(&busy,__ATOMIC_RELAXED);
+            if(n<limit&&__atomic_compare_exchange_n(&busy,&n,n+1,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)){
+                slot=true;return true;
+            }
+            usleep(4000);
+        }
+        return false;
+    }
+    int convert(JNIEnv *env,jobject bitmap){
+        AndroidBitmapInfo info;
+        if(AndroidBitmap_getInfo(env,bitmap,&info)||info.format!=ANDROID_BITMAP_FORMAT_RGB_565)return -8;
+        auto *scale=sws_getContext(frame->width,frame->height,(AVPixelFormat)frame->format,
+            info.width,info.height,AV_PIX_FMT_RGB565LE,SWS_FAST_BILINEAR,nullptr,nullptr,nullptr);
+        if(!scale)return -9;
+        void *pixels=nullptr;
+        int rows=0;
+        if(!AndroidBitmap_lockPixels(env,bitmap,&pixels)){
+            uint8_t *dst[4]={static_cast<uint8_t*>(pixels)};
+            int pitch[4]={int(info.stride)};
+            rows=sws_scale(scale,frame->data,frame->linesize,0,frame->height,dst,pitch);
+            AndroidBitmap_unlockPixels(env,bitmap);
+        }
+        sws_free_context(&scale);
+        return rows==int(info.height)?1:-10;
+    }
+    int grab(JNIEnv *env,const char* url,const char *ca,jobject bitmap,int limit,bool low){
+        input=avformat_alloc_context();
+        if(!input)return -1;
+        input->interrupt_callback={interrupt,this};
+        AVDictionary *opts=nullptr;
+        av_dict_set(&opts,"protocol_whitelist","http,https,tcp,tls,crypto,rtp,udp,httpproxy",0);
+        av_dict_set(&opts,"tls_verify","1",0);
+        av_dict_set(&opts,"ca_file",ca,0);
+        av_dict_set(&opts,"rtsp_transport","tcp",0);
+        av_dict_set(&opts,"rw_timeout","1800000",0);
+        av_dict_set(&opts,"http_multiple","0",0);
+        av_dict_set(&opts,"live_start_index","-2",0);
+        av_dict_set(&opts,"probesize","262144",0);
+        av_dict_set(&opts,"analyzeduration","180000",0);
+        int ret=avformat_open_input(&input,url,nullptr,&opts);
+        av_dict_free(&opts);
+        if(ret<0)return -2;
+        pkt=av_packet_alloc();
+        if(!pkt)return -1;
+        // Read compressed packets directly. Stream analysis would open extra decoders.
+        int64_t bytes=0;
+        int status=-7;
+        for(int i=0;i<1600&&bytes<6*1024*1024&&!interrupt(this);i++){
+            av_packet_unref(pkt);
+            if(av_read_frame(input,pkt)<0)break;
+            bytes+=pkt->size;
+            auto *par=input->streams[pkt->stream_index]->codecpar;
+            if(par->codec_type!=AVMEDIA_TYPE_VIDEO)continue;
+            if(status==-7)status=-13;
+            if(!(pkt->flags&AV_PKT_FLAG_KEY)&&pkt->size<65000)continue;
+            if(pkt->flags&AV_PKT_FLAG_CORRUPT)continue;
+            if(!acquire(limit))return -3;
+            auto *codec=avcodec_find_decoder(par->codec_id);
+            if(!codec||codec->capabilities&AV_CODEC_CAP_HARDWARE)return -4;
+            decoder=avcodec_alloc_context3(codec);
+            frame=av_frame_alloc();
+            if(!decoder||!frame||avcodec_parameters_to_context(decoder,par)<0)return -5;
+            decoder->thread_count=1;
+            decoder->max_pixels=low?2304LL*1296:4096LL*2304;
+            decoder->skip_frame=AVDISCARD_NONREF;
+            decoder->skip_loop_filter=AVDISCARD_ALL;
+            decoder->flags|=AV_CODEC_FLAG_LOW_DELAY;
+            if(avcodec_open2(decoder,codec,nullptr)<0)return -6;
+            const int stream=pkt->stream_index;
+            int fields=0;
+            for(int j=0;j<24&&!interrupt(this);j++){
+                if(j){
+                    av_packet_unref(pkt);
+                    if(av_read_frame(input,pkt)<0)break;
+                    bytes+=pkt->size;
+                    if(pkt->stream_index!=stream)continue;
+                }
+                int sent=avcodec_send_packet(decoder,pkt);
+                if(sent<0){status=-14;break;}
+                if(++fields>=3)avcodec_send_packet(decoder,nullptr);
+                status=-15;
+                if(avcodec_receive_frame(decoder,frame)>=0){
+                    if(!frame->decode_error_flags&&!interrupt(this))return convert(env,bitmap);
+                    status=-16;break;
+                }
+                if(fields>=3)break;
+            }
+            av_frame_free(&frame);avcodec_free_context(&decoder);
+            __atomic_sub_fetch(&busy,1,__ATOMIC_RELEASE);slot=false;
+        }
+        return status;
+    }
+};
+int Request::busy=0;
+extern "C" JNIEXPORT jint JNICALL Java_tv_lanbo_Guide_grab(JNIEnv *env,jclass,jstring src,jstring ca,
+    jobject bitmap,jobject flag,jint slots,jboolean low,jint timeout){
+    Request r{(unsigned char*)env->GetDirectBufferAddress(flag),nowMs()+timeout};
+    if(!r.cancel||Request::interrupt(&r))return -1;
+    const char *url=env->GetStringUTFChars(src,nullptr);
+    if(!url)return -1;
+    const char *pem=env->GetStringUTFChars(ca,nullptr);
+    int result=pem?r.grab(env,url,pem,bitmap,slots,low):-1;
+    if(pem)env->ReleaseStringUTFChars(ca,pem);
+    env->ReleaseStringUTFChars(src,url);
+    return result;
+}
