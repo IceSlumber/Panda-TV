@@ -6,8 +6,8 @@
 
 | 文件 | 适用场景 |
 | --- | --- |
-| **Lanbo-mpv-2.5.0.apk** | 通用版，支持 ARM64 和 ARM 32 位。不确定架构时选它。 |
-| **Lanbo-mpv-2.5.0-arm32.apk** | 32 位 ARM 盒子专版，约 30 MB。不适用于仅支持 64 位的设备。 |
+| **Lanbo-Live-v2.5.0-armeabi-v7a-arm64-v8a.apk** | 通用版，支持 `armeabi-v7a`（32 位）和 `arm64-v8a`（64 位）。不确定架构时选它。 |
+| **Lanbo-Live-v2.5.0-armeabi-v7a.apk** | `armeabi-v7a` 32 位盒子专版，约 30 MB。不适用于仅支持 64 位的设备。 |
 | **SHA256SUMS.txt** | 下载后核验两个 APK 的完整性。 |
 
 页面下方的 Source code 是源码压缩包，不能直接安装到电视。
