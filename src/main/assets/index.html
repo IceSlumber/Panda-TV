@@ -47,9 +47,9 @@ hr{border:none;border-top:1px solid var(--line);margin:16px 0}.rail{display:flex
 #guide input[type=checkbox]{display:inline;width:auto;accent-color:var(--green)}
 #guide select,#xml,#guide .head{margin:9px 0}#guide .head{flex-wrap:wrap;font-size:14px}
 #days{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin:9px 0}#days button{font-size:12px;padding:9px 0}
-#shows{max-height:308px;overflow:auto;margin-top:8px;padding:4px 8px 4px 4px}
+#shows{max-height:clamp(308px,52vh,440px);overflow:auto;margin-top:8px;padding:4px 8px 4px 4px}
 #shows>*{display:block;white-space:normal;overflow-wrap:anywhere;margin:0;width:100%;text-align:left;padding:10px 12px;font-size:13px;min-height:44px}
-#shows>*+*{margin-top:8px}
+#shows>*+*{margin-top:16px}
 #shows>p{background:#0b1929;border-radius:11px}
 #stage{overflow-wrap:anywhere}
 nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}

@@ -486,7 +486,7 @@ final class Sheets {
    if(index>=a.channels.size()||!dialog.isShowing())return;
    rows.removeAllViews();long now=System.currentTimeMillis(),begin=g.midnight()-selected[0]*Epg.DAY;
    int y=0;boolean replay=false;
-   final int rowHeight=39,rowGap=8;
+   final int rowHeight=39,rowGap=12;
    for(Epg.Show s:g.schedule(index,selected[0])){
     if(s.start<begin||s.start>=begin+Epg.DAY)continue;
     boolean past=s.end<=now,live=!past&&s.start<=now,can=past&&a.channels.get(index).replay(s.start,s.end)!=null;
