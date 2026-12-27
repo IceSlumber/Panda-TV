@@ -14,7 +14,7 @@ Windows PowerShell 在仓库根目录运行以下命令。Linux 和 macOS 可将
 .\gradlew.bat assembleRelease -Parm32Only
 ```
 
-Debug 测试包位于 `build/outputs/apk/debug/`。两个 Release 命令都会写入 `build/outputs/apk/release/Lanbo-release-unsigned.apk`，请先复制通用版再构建专版。使用自己的密钥和 Android SDK 的 apksigner 签名。请勿将密钥、密码、个人订阅或真实设备日志提交到仓库。
+Debug 测试包位于 `build/outputs/apk/debug/`。两个 Release 命令都会写入 `build/outputs/apk/release/Lanbo-release-unsigned.apk`，默认仅构建 arm64-v8a，添加 `-Parm32Only` 仅构建 armeabi-v7a。请先复制 64 位包再构建 32 位包。使用自己的密钥和 Android SDK 的 apksigner 签名。请勿将密钥、密码、个人订阅或真实设备日志提交到仓库。
 
 ```powershell
 apksigner sign --ks my-release.jks --out Lanbo-local.apk build/outputs/apk/release/Lanbo-release-unsigned.apk

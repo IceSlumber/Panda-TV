@@ -15,8 +15,8 @@
 
 ### 下载安装
 
-- [Lanbo-Live-v2.7.3-armeabi-v7a-arm64-v8a.apk](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/Lanbo-Live-v2.7.3-armeabi-v7a-arm64-v8a.apk) · 手机、平板和电视通用，包含 ARM32 与 ARM64
-- [Lanbo-Live-v2.7.3-armeabi-v7a.apk](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/Lanbo-Live-v2.7.3-armeabi-v7a.apk) · 32 位 ARM 盒子专版
+- [Lanbo-Live-v2.7.3-arm64-v8a.apk](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/Lanbo-Live-v2.7.3-arm64-v8a.apk) · 64 位 ARM 专版，适用于支持 arm64-v8a 的手机、平板和电视
+- [Lanbo-Live-v2.7.3-armeabi-v7a.apk](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/Lanbo-Live-v2.7.3-armeabi-v7a.apk) · 32 位 ARM 专版，适用于仅支持 armeabi-v7a 的盒子和其他设备
 
 [SHA-256 校验文件](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/SHA256SUMS.txt) · 支持 Android 6.0 及以上。已有同签名版本可覆盖升级。请自行导入有权使用的节目源，仅在可信局域网使用免配对管理。
 

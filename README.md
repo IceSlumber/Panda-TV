@@ -12,11 +12,11 @@
 
 ## 下载蓝波直播 v2.7.3
 
-支持 Android 6.0 及以上的 ARM 设备。不了解设备架构时，选择通用版。两个安装包的功能相同，32 位专版省去了 64 位原生库。
+支持 Android 6.0 及以上的 ARM 设备。两个安装包功能相同，各自只包含一种架构。请按 Android 系统支持的 ABI 选择，64 位处理器运行 32 位系统时请选 32 位专版。可用 `adb shell getprop ro.product.cpu.abilist` 查看，列表含 `arm64-v8a` 时优先选 64 位。
 
 | 安装包 | 适用设备 | 下载大小 |
 | --- | --- | ---: |
-| [通用版 · armeabi-v7a + arm64-v8a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/Lanbo-Live-v2.7.3-armeabi-v7a-arm64-v8a.apk) | ARM64 手机、平板、电视及支持 ARM 32 位的盒子 | 62.8 MB |
+| [64 位专版 · arm64-v8a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/Lanbo-Live-v2.7.3-arm64-v8a.apk) | 运行 64 位 Android 的 ARM 手机、平板、电视或盒子 | 34.2 MB |
 | [32 位专版 · armeabi-v7a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/Lanbo-Live-v2.7.3-armeabi-v7a.apk) | 运行 32 位 Android 的 ARM 盒子，ABI 为 `armeabi-v7a` | 30.8 MB |
 
 在电视上可以用 U 盘传入 APK 后安装。升级时请使用同一签名的安装包，避免卸载导致订阅和本地设置丢失。发布页提供 [SHA-256 校验文件](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/SHA256SUMS.txt)。
