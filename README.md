@@ -10,16 +10,37 @@
 
 > **使用前请确认网络环境。** 应用不附带直播频道、账号或录像，需自行导入有权使用的节目源。播放器在前台时默认开启免配对 HTTP 管理。同一局域网的其他设备可以控制播放、查看完整订阅网址和修改设置。请只在可信网络使用，不要将端口映射到公网。
 
-## 下载蓝波直播 v2.7.1
+## 下载蓝波直播 v2.7.2
 
 支持 Android 6.0 及以上的 ARM 设备。不了解设备架构时，选择通用版。两个安装包的功能相同，32 位专版省去了 64 位原生库。
 
 | 安装包 | 适用设备 | 下载大小 |
 | --- | --- | ---: |
-| [通用版 · armeabi-v7a + arm64-v8a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.1/Lanbo-Live-v2.7.1-armeabi-v7a-arm64-v8a.apk) | ARM64 手机、平板、电视及支持 ARM 32 位的盒子 | 62.1 MB |
-| [32 位专版 · armeabi-v7a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.1/Lanbo-Live-v2.7.1-armeabi-v7a.apk) | 运行 32 位 Android 的 ARM 盒子，ABI 为 `armeabi-v7a` | 30.1 MB |
+| [通用版 · armeabi-v7a + arm64-v8a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.2/Lanbo-Live-v2.7.2-armeabi-v7a-arm64-v8a.apk) | ARM64 手机、平板、电视及支持 ARM 32 位的盒子 | 62.8 MB |
+| [32 位专版 · armeabi-v7a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.2/Lanbo-Live-v2.7.2-armeabi-v7a.apk) | 运行 32 位 Android 的 ARM 盒子，ABI 为 `armeabi-v7a` | 30.8 MB |
 
-在电视上可以用 U 盘传入 APK 后安装。升级时请使用同一签名的安装包，避免卸载导致订阅和本地设置丢失。发布页提供 [SHA-256 校验文件](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.1/SHA256SUMS.txt)。
+在电视上可以用 U 盘传入 APK 后安装。升级时请使用同一签名的安装包，避免卸载导致订阅和本地设置丢失。发布页提供 [SHA-256 校验文件](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.2/SHA256SUMS.txt)。
+
+## v2.7.2 · 宝儿七天节目单与局域网管理
+
+- **宝儿七天回看**　临时加载官网并按页面上的「当天节目单」或「回看 7 天节目单」选择下载链接。通过系统 WebView 分块读取，完成后释放网页组件。当天与历史分日合并，减少重复节目。同日重启后复用已成功下载的历史缓存。
+- **局域网管理**　增加检测连接、恢复连接和系统网络设置入口。电视前台通过 Wi-Fi 管理时请求高性能 Wi-Fi 模式，可能增加功耗。离开播放器后释放。网络重连后刷新管理服务。
+- **播放与预览**　根据实际可播放时长变化判断缓存回填，局域网页可查看播放异常记录。修正部分 4K 频道的九宫格截图缓存，回看时切换解码模式保留回看状态。
+- **订阅管理**　编辑当前节目源时，下载或解析失败会保留原订阅。
+
+打开 **设置 → 节目源 → 节目表设置与七天回看 → 七天回看**，选择昨天或更早日期。首次加载需要等待下载和解析，期间可继续播放。若只有按小时时段，请检查系统 WebView 和网络后点「刷新节目表」。时段入口仅在缺少节目名称且已有回看规则时提供。
+
+```mermaid
+flowchart LR
+  A[选择历史日期] --> B{今日已更新历史缓存}
+  B -->|是| C[读取本机节目单]
+  B -->|否| D[加载宝儿官网]
+  D --> E[分块读取并按频道和日期合并]
+  E --> C
+  D -->|下载失败| F[保留已有记录]
+```
+
+[查看 v2.7.2 发布说明](docs/RELEASE-v2.7.2.md)
 
 ## v2.7.1 · 直播起播、切台与 4K 稳定性
 

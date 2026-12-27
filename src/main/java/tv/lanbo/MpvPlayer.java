@@ -21,7 +21,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
  boolean attached,closed,paused,buffering,ready,resume;
  String pending,currentUrl,info="mpv";
  int lastMode=-1;
- boolean bounded;
+ boolean bounded,direct;
  String defaultCurl;
  final ProbePolicy probes=new ProbePolicy();
  ProbePolicy.Mode probe=ProbePolicy.Mode.TUNE;
@@ -70,6 +70,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   opt("demuxer-max-bytes",guard.policy.base+"MiB");
   opt("demuxer-max-back-bytes","0");opt("demuxer-readahead-secs",small?"2":low?"3":"4");
   opt("vd-lavc-threads",low?"2":"3");opt("audio-buffer","0.12");opt("stream-buffer-size","128KiB");
+  opt("audio-pitch-correction","yes");
   opt("gapless-audio","weak");opt("demuxer-lavf-probesize",ProbePolicy.bytes(probe,low));
   opt("demuxer-lavf-analyzeduration",ProbePolicy.seconds(probe,low));
   m.init();MPVLib.listener=this;m.observeProperty("paused-for-cache",3);
@@ -80,6 +81,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
  public void surfaceCreated(SurfaceHolder h){
   if(closed||attached)return;
   m.attachSurface(h.getSurface());attached=true;
+  direct=false;
   m.setPropertyString("vo","gpu");
   m.setPropertyString("force-window","yes");
   surfaceChanged(h,0,h.getSurfaceFrame().width(),h.getSurfaceFrame().height());
@@ -111,6 +113,19 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
    lastMode=a.mode();
    m.setPropertyString("hwdec",new String[]{"no","mediacodec-copy","mediacodec,mediacodec-copy"}[lastMode]);
   }
+  // Fire TV can expose the uncropped buffer (green padding around SD
+  // AVC video) through the GPU texture path. Present directly on that
+  // platform even without an UHD hint. Keep the user's explicit modes.
+  // Leave GPU output available for software decoding and compatibility retries.
+  boolean nextDirect=a.guide.television&&a.guide.small&&lastMode==2&&
+      (guard.policy.heavy||Build.MODEL.startsWith("AFT"))&&
+      a.replaying==null&&!compatibility&&guard.reconnects==0;
+  if(direct!=nextDirect){
+   direct=nextDirect;
+   m.setPropertyString("force-window","no");
+   m.setPropertyString("vo",direct?"mediacodec_embed":"gpu");
+   if(!direct)m.setPropertyString("force-window","yes");
+  }
   ProbePolicy.Mode next=probes.tune(pending,a.replaying!=null,compatibility,guard.policy.heavy,
      guard.reconnects>0||guard.policy.level>0);
   compatibility=next==ProbePolicy.Mode.WIDE;
@@ -137,6 +152,31 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
  }
  boolean awaitingStart;
  public void denied(){guard.authError=true;}
+ private final java.util.concurrent.atomic.AtomicLong nextWarning=new java.util.concurrent.atomic.AtomicLong();
+ public void warning(String prefix,String text){
+  long t=SystemClock.elapsedRealtime(),limit=nextWarning.get();
+  if(t<limit||!nextWarning.compareAndSet(limit,t+500))return;
+  String reason=classify(prefix,text);
+  int token=generation;
+  ui.post(()->{if(!closed&&token==generation&&!guard.waiting&&!guard.stopped){
+   // A cancelled demuxer may still report truncated input during replace.
+   if(awaitingStart||loadedAt==0&&SystemClock.elapsedRealtime()-guard.startAt<150)return;
+   a.trace.warning(reason);
+  }});
+ }
+ static String classify(String prefix,String text){
+  String s=text.toLowerCase(java.util.Locale.ROOT);
+  if(s.contains("timed out")||s.contains("timeout"))return "网络读写超时";
+  if(s.contains("http error"))return "HTTP 请求错误";
+  if(s.contains("segment"))return "HLS 分片异常";
+  if(s.contains("timestamp")||s.contains("non-monoton")||s.contains("discontinuity"))return "时间戳异常";
+  if(s.contains("reset by peer")||s.contains("connection refused"))return "连接被关闭";
+  if(s.contains("corrupt")||s.contains("invalid data"))return "数据损坏";
+  if(s.contains("mediacodec")||prefix.equals("vd"))return "视频解码异常";
+  if(prefix.contains("video"))return "FFmpeg 视频异常";
+  if(prefix.contains("audio"))return "FFmpeg 音频异常";
+  return "播放器读流异常";
+ }
  public void update(int id){
   if(id==6||id==8||id==17||id==18||id==21||id==7||id==101||id==102)
    {int token=generation;ui.post(()->{if(!closed&&token==generation)handle(id);});}
@@ -149,7 +189,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
    int ended=generation;
    ui.postDelayed(()->{
     if(!closed&&attached&&pending==null&&ended==generation&&!guard.waiting&&!guard.stopped&&"yes".equals(m.getPropertyString("idle-active"))){
-     if(!ready&&!paused&&!guard.authError&&(probe==ProbePolicy.Mode.QUICK||probe==ProbePolicy.Mode.TUNE)){
+     if(!ready&&!paused&&!guard.authError&&(direct||probe==ProbePolicy.Mode.QUICK||probe==ProbePolicy.Mode.TUNE)){
       probes.reject(currentUrl);retryCompatible();return;
      }
      if(!ready&&!compatibility&&!paused&&!guard.authError&&a.pendingSource==null&&a.replaying!=null){retryCompatible();return;}
@@ -159,14 +199,15 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
     }
    },350);
   }else if(id==101){
-   if(!paused){guard.hiccup();buffering=true;}
+   if(!paused){if(ready&&!buffering)a.trace.mark("等待数据",false);guard.hiccup();buffering=true;}
   }else if(id==102){
-   ui.removeCallbacks(guard.confirmBuffer);
-   if(ready&&buffering){buffering=false;if(!paused)a.show("",true);}
+   ui.removeCallbacks(guard.confirmBuffer);guard.resumedBuffer();
+   if(ready&&buffering){a.trace.mark("继续播放",false);buffering=false;if(!paused)a.show("",true);}
   }else if(id==21||id==17||id==18||id==8){
    Double r=m.getPropertyDouble("video-params/aspect");
    if(r!=null&&r>0&&Math.abs(a.ratio-r)>.001){a.ratio=r.floatValue();a.fit();}
    if(id==21){
+    if(direct&&!"mediacodec".equals(m.getPropertyString("hwdec-current"))){retryCompatible();return;}
     long event=SystemClock.elapsedRealtime();
     if(!counted&&loadedAt>=guard.startAt&&loadedAt<=event){
      openedMs=loadedAt-guard.startAt;decodeMs=event-loadedAt;
@@ -188,6 +229,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
        " curl="+m.getPropertyString("curl-enabled")+" timeoutOption="+
        String.valueOf(m.getPropertyString("demuxer-lavf-o")).contains("rw_timeout"));
     }
+    if(!counted)a.trace.mark("开始播放 · "+("mediacodec".equals(hw)?"硬解":hw==null||hw.equals("no")?"软解":"硬解复制"),false);
     counted=true;
     if(complete)missingTracks=false;
     info="mpv · "+(hw==null||hw.equals("no")?"软件解码":hw)+" · "+(codec==null?"未检测到音轨":codec+" "+m.getPropertyString("audio-params/samplerate")+" Hz");

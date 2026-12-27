@@ -30,7 +30,14 @@ final class Sources {
  }
  Entry byId(String id){for(Entry e:entries)if(e.id.equals(id))return e;return null;}
  Entry find(String url){for(Entry e:entries)if(e.url.equals(url))return e;return null;}
- Entry current(){return find(a.sourceUrl());}
+ Entry staged;
+ Entry current(){return staged!=null&&staged.url.equals(a.pendingSource)?staged:find(a.sourceUrl());}
+ void commitEdit(){
+  if(staged==null||!staged.url.equals(a.pendingSource))return;
+  int i=entries.indexOf(byId(staged.id));
+  if(i>=0){entries.set(i,staged);persist();}
+  staged=null;
+ }
  String label(){
   Entry e=current();return e!=null?e.name:a.sourceUrl().isEmpty()?"未设置":a.sourceUrl().startsWith("content:")?"本地文件":Uri.parse(a.sourceUrl()).getHost();
  }
@@ -46,7 +53,8 @@ final class Sources {
  void check(){
   if(a.busy||a.pendingSource!=null)throw new IllegalArgumentException("正在切换，请稍候");
  }
- Entry save(String id,String name,String url,boolean direct){
+ Entry save(String id,String name,String url,boolean direct){return save(id,name,url,direct,false);}
+ Entry save(String id,String name,String url,boolean direct,boolean use){
   check();name=name.trim();url=url.trim();
   Entry old=byId(id);
   if(old==null&&!id.isEmpty())throw new IllegalArgumentException("该节目源已删除");
@@ -55,6 +63,11 @@ final class Sources {
   if(name.isEmpty()||name.length()>48)throw new IllegalArgumentException("名称请填写 1 至 48 个字");
   if(find(url)!=null&&find(url)!=old)throw new IllegalArgumentException("链接已保存，请直接切换或编辑");
   Entry e=new Entry(old==null?UUID.randomUUID().toString():id,name,url,direct);
+  // Keep the current subscription intact until its replacement actually plays.
+  if(old!=null&&old==current()&&(!old.url.equals(url)||old.direct!=direct)){
+   if(!use)throw new IllegalArgumentException("修改正在使用的地址或类型，请选择保存并切换");
+   staged=e;return e;
+  }
   if(old==null)entries.add(e);else entries.set(entries.indexOf(old),e);
   persist();return e;
  }

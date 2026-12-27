@@ -106,11 +106,12 @@ final class Sheets {
    LinearLayout row=(LinearLayout)body.getChildAt(2);
    return new View[]{close,row.getChildAt(0),row.getChildAt(1),row.getChildAt(2),body.getChildAt(5)};
   }
-  return new View[]{close};
+  LinearLayout tools=(LinearLayout)body.getChildAt(2);
+  return new View[]{close,tools.getChildAt(0),tools.getChildAt(1),tools.getChildAt(2)};
  }
  void enterBody(){
   View[] v=actions();
-  v[selected==0?a.aspect()+1:selected==1?3-a.mode():selected==2?1:0].requestFocus();
+  v[selected==0?a.aspect()+1:selected==1?3-a.mode():1].requestFocus();
  }
  boolean navigate(int key,KeyEvent event){
   if(event.getAction()!=KeyEvent.ACTION_DOWN)return false;
@@ -124,6 +125,14 @@ final class Sheets {
     tabs.getChildAt(next+1).requestFocus();
     if(selected!=next)page(next);
    }
+   return true;
+  }
+  if(selected==3){
+   if(key==21&&i>1)v[i-1].requestFocus();
+   else if(key==21)tabs.getChildAt(4).requestFocus();
+   else if(key==22&&i>0&&i+1<v.length)v[i+1].requestFocus();
+   else if(key==19)v[0].requestFocus();
+   else if(key==20&&i==0)v[1].requestFocus();
    return true;
   }
   if(selected==0&&i>0){
@@ -188,9 +197,20 @@ final class Sheets {
    LinearLayout row=layout(true);space(body,row,5);
    LinearLayout text=layout(false);text.setGravity(Gravity.CENTER_VERTICAL);slot(row,text,0);
    TextView scan=label("同一网络扫码连接",16,true);scan.setTextColor(a.mint);a.add(text,scan,30,0);
-   a.lanAddress=label(a.lanStatus,14,false);a.add(text,a.lanAddress,80,3);
+   a.lanAddress=label(a.lanStatus,13,false);a.add(text,a.lanAddress,80,3);
    a.qr=new ImageView(a);row.addView(a.qr,dp(128),dp(128));code(a);
-   a.add(body,label("同一网络内的设备均可控制播放器，请使用可信网络。",12,false),30,0);
+   TextView result=label("同一网络内的设备均可控制播放器，请使用可信网络。",12,false);
+   LinearLayout tools=layout(true);a.add(body,tools,37,3);
+   slot(tools,btn("检测连接",()->a.testLan(result)),0);
+   slot(tools,btn("恢复连接",()->{result.setText("正在刷新连接，若仍超时请到网络设置重连 Wi-Fi");a.restartLan();}),7);
+   slot(tools,btn("网络设置",()->{
+    for(String action:new String[]{android.provider.Settings.ACTION_WIFI_SETTINGS,
+        android.provider.Settings.ACTION_WIRELESS_SETTINGS,android.provider.Settings.ACTION_SETTINGS}){
+     try{a.startActivity(new android.content.Intent(action));return;}catch(RuntimeException ignored){}
+    }
+    result.setText("请从系统设置重连 Wi-Fi，再返回播放器");
+   }),7);
+   a.add(body,result,29,1);
   }
  }
  static void code(Main a){
@@ -221,7 +241,7 @@ final class Sheets {
   pad();title(root,"性能与网络");
   TextView stats=label("",12,false);a.add(root,stats,130,4);
   String[] keys={"resilient","reconnect","backupLine","weakHd"};
-  String[] labels={"根据卡顿调整缓冲","直播断流自动恢复","断流后尝试同台备用线路","超高清频繁卡顿时切换同台高清"};
+  String[] labels={"动态缓冲（低余量短时 0.95×）","直播断流自动恢复","断流后尝试同台备用线路","超高清频繁卡顿时切换同台高清"};
   for(int i=0;i<keys.length;i++){
    String key=keys[i];CheckBox box=new CheckBox(a);box.setTextColor(light);box.setText(labels[i]);
    box.setChecked(a.prefs.getBoolean(key,!key.equals("weakHd")));
@@ -291,7 +311,7 @@ final class Sheets {
    boolean use=i==1;
    slot(row,button(a,use?"保存并切换":"仅保存",use,()->{
     try{
-     Sources.Entry saved=a.sources.save(old==null?"":old.id,name.getText().toString(),link.getText().toString(),direct.isChecked());
+     Sources.Entry saved=a.sources.save(old==null?"":old.id,name.getText().toString(),link.getText().toString(),direct.isChecked(),use);
      if(use){a.sources.use(saved);dialog.dismiss();}else new Sheets(a).library();
     }catch(IllegalArgumentException ex){a.toast(ex.getMessage());}
    }),7);
@@ -401,7 +421,7 @@ final class Sheets {
    if(index>=a.channels.size()||!dialog.isShowing())return;
    rows.removeAllViews();long now=System.currentTimeMillis(),begin=g.midnight()-selected[0]*Epg.DAY;
    int y=0;boolean replay=false;
-   for(Epg.Show s:g.row(index)){
+   for(Epg.Show s:g.schedule(index,selected[0])){
     if(s.start<begin||s.start>=begin+Epg.DAY)continue;
     boolean past=s.end<=now,live=!past&&s.start<=now,can=past&&a.channels.get(index).replay(s.start,s.end)!=null;
     replay|=can;
@@ -410,7 +430,7 @@ final class Sheets {
      dialog.dismiss();if(live)a.play(index);else a.replay(index,s);
     });
     b.setGravity(Gravity.CENTER_VERTICAL);b.setPadding(dp(12),0,dp(8),0);b.setEllipsize(android.text.TextUtils.TruncateAt.END);
-    if(!live&&!can){b.setClickable(false);b.setOnClickListener(null);b.setTextColor(a.muted);}
+    if(!live&&!can){b.setOnClickListener(null);b.setClickable(false);b.setTextColor(a.muted);}
     a.add(rows,b,39,4);
    }
    if(rows.getChildCount()==0)a.add(rows,label(g.loading||g.historyBusy?"正在读取…":"该日期暂无节目记录",14,false),44,0);

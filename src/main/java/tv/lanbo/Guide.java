@@ -64,11 +64,13 @@ final class Guide {
   if(image.getConfig()!=Bitmap.Config.RGB_565)try{small=image.copy(Bitmap.Config.RGB_565,false);}catch(OutOfMemoryError oom){trim();}
   if(small!=null){image.recycle();image=small;}
   Frame frame=new Frame(image);
-  boolean share=!t.url.isEmpty()&&(t.index!=a.pos||t.url.equals(a.channels.get(t.index).url));
-  if(share)cache.put(t.url,frame);
+  // A UHD tile without an HD substitute can still reuse a PixelCopy
+  // from this exact stream. Never put unrelated channels under the empty key.
+  boolean share=t.index!=a.pos||t.cacheKey.equals(a.channels.get(t.index).url);
+  if(share)cache.put(t.cacheKey,frame);
   t.display(frame);
   if(share){
-   for(Tile other:tiles)if(other!=null&&other!=t&&other.url.equals(t.url)&&queue.remove(other))other.display(frame);
+   for(Tile other:tiles)if(other!=null&&other!=t&&other.cacheKey.equals(t.cacheKey)&&queue.remove(other))other.display(frame);
   }
   scheduleExpiry();
  }
@@ -153,7 +155,7 @@ final class Guide {
   top.addView(new View(a),dp(12),1);
   top.addView(control(compact?"回看":"七天回看",()->a.epg.dialog(page*9+cursor)),-2,dp(31));
   top.addView(new View(a),dp(6),1);
-  top.addView(control("刷新截图",()->{for(int i=0;i<count;i++)cache.remove(tiles[i].url);open(page*9+cursor);}),-2,dp(31));
+  top.addView(control("刷新截图",()->{for(int i=0;i<count;i++)cache.remove(tiles[i].cacheKey);open(page*9+cursor);}),-2,dp(31));
   top.addView(new View(a),dp(8),1);
   top.addView(control("设置",a::settings),-2,dp(31));
   top.addView(new View(a),dp(8),1);
@@ -170,9 +172,9 @@ final class Guide {
     lp.setMargins(col==0?0:gap,r==0?0:gap,0,0);
     if(i>=count){row.addView(new View(a),lp);continue;}
     Tile t=new Tile(i);tiles[i]=t;row.addView(t,lp);
-    Frame f=cache.get(t.url);
+    Frame f=cache.get(t.cacheKey);
     long age=f==null?Long.MAX_VALUE:SystemClock.elapsedRealtime()-f.time;
-    if(age<TTL)t.display(f);else if(f!=null)cache.remove(t.url);
+    if(age<TTL)t.display(f);else if(f!=null)cache.remove(t.cacheKey);
     if(captureCurrent(t)||t.displayed)continue;
     // Start any full-resolution UHD preview in the first wave.
     Playlist.Channel c=a.channels.get(t.index);
@@ -218,11 +220,11 @@ final class Guide {
   final Paint outline=new Paint(Paint.ANTI_ALIAS_FLAG);
   long stamp;
   final int slot,index;
-  final String url;
+  final String url,cacheKey;
   final ImageView image;
   final TextView state,program;
   Tile(int i){
-   super(a);slot=i;index=page*9+i;Playlist.Channel c=a.channels.get(index);url=previewUrl(c);
+   super(a);slot=i;index=page*9+i;Playlist.Channel c=a.channels.get(index);url=previewUrl(c);cacheKey=url.isEmpty()?c.url:url;
    setFocusable(true);setFocusableInTouchMode(true);setClickable(true);setClipToOutline(true);
    setBackground(a.bg(0xff183149));setPadding(0,0,0,0);
    setOutlineProvider(new ViewOutlineProvider(){
@@ -288,6 +290,8 @@ final class Guide {
   // Start immediately. Only limit new work under actual pressure,
   // never abort a running shot to wait for the playback cache.
   int allowed=connections;
+  if(a.player!=null&&a.player.guard.policy.protect)allowed=Math.min(allowed,1);
+  else if(a.player!=null&&a.player.guard.policy.filling)allowed=Math.min(allowed,low?1:3);
   if(congested||a.player!=null&&(a.player.buffering||a.player.guard.waiting||
       SystemClock.elapsedRealtime()<a.player.guard.policy.trimUntil))allowed=Math.min(allowed,2);
   else if(a.player!=null&&a.player.isPlaying()&&a.player.guard.highApplied){

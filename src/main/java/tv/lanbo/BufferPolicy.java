@@ -4,7 +4,57 @@ package tv.lanbo;
 final class BufferPolicy {
  final int base,cap,seconds;
  int level,lowSamples,stalls;
- boolean heavy,extended;
+ boolean slowRefill;
+ int sluggish;
+ void endWait(){sluggish=0;slowRefill=false;}
+ void observeRefill(double previous,double current,long elapsed,long stalled){
+  if(stalls==0||elapsed<250||elapsed>900||previous<0||current<0)return;
+  double gain=(current-previous)*1000/elapsed;
+  sluggish=gain>.05&&gain<.8?sluggish+1:0;
+  if(sluggish>=2&&stalled>=1200&&base>=10&&current<1.8){
+   slowRefill=true;
+  }
+ }
+ // All rates are seconds of newly playable content per second. Hysteresis
+ // avoids flapping at segment boundaries; a short live window is normal.
+ int thinSamples,balancedSamples;
+ boolean protect;
+ void resetReserve(){thinSamples=balancedSamples=0;protect=false;}
+ boolean reserve(double previous,double current,double flow,boolean waiting){
+  if(current<0||flow<0){resetReserve();return false;}
+  boolean falling=runningLow(previous,current,flow)||
+      (current<4&&flow<.75&&previous>current&&current<5*(1-flow));
+  // Steady low-latency streams may never build a multi-second window.
+  boolean stable=!waiting&&Math.abs(flow-1)<.075&&Math.abs(current-previous)<.12;
+  balancedSamples=stable?Math.min(3,balancedSamples+1):0;
+  if(balancedSamples>=3){protect=false;thinSamples=0;return false;}
+  boolean thin=current<1.15&&(flow<.98||thinSamples>0&&flow<=1.08);
+  thinSamples=thin&&!waiting?Math.min(3,thinSamples+1):0;
+  boolean old=protect;
+  if(waiting||falling||thinSamples>=2)protect=true;
+  else if(current>=3||current>=1.5&&flow>=1.4)protect=false;
+  return !old&&protect;
+ }
+ static boolean startupWait(long age,int reconnects,int stalls){
+  return age>=0&&age<=350&&reconnects==0&&stalls==0;
+ }
+ static boolean earlyDry(long age,double buffered){
+  return age>=2200&&age<=35000&&buffered>=0&&buffered<.35;
+ }
+ String firstRefill(boolean recentDry){
+  if(!recentDry||base==6)return "0.65";
+  return base==8?"0.85":"1.0";
+ }
+ // Media seconds added per elapsed second. The video bitrate omits audio,
+ // mux padding and overhead, and cache-speed can stay stale during a stall.
+ static double flow(double oldPos,double pos,double oldBuf,double buf,long ms){
+  if(ms<200||ms>4000||oldPos<0||pos<0||oldBuf<0||buf<0||pos<oldPos-.1||pos-oldPos>ms*.001+1)return -1;
+  return Math.max(0,((pos-oldPos)+(buf-oldBuf))*1000/ms);
+ }
+ static boolean runningLow(double previous,double current,double flow){
+  return current>=0&&current<2.5&&previous-current>.35&&flow>=0&&flow<.8;
+ }
+ boolean heavy,extended,fullSmallWindow;
  final boolean allowExtended;
  double rate;
  int measured;
@@ -18,6 +68,10 @@ final class BufferPolicy {
   rate=rate==0?bits:0.8*rate+0.2*bits;
   // Only expand after playback has supplied a real bitrate. Never wait for
   // this reserve before rendering. Keep 32-bit and TV budgets unchanged.
+  // At 24 Mbps the 14 MiB initial budget buys less than five seconds.
+  // Use the existing 16 MiB cap once measured, without waiting for a stall.
+  // Latch until retune to avoid repeated resizing as the bitrate fluctuates.
+  if(base==8&&rate>=24000000)fullSmallWindow=true;
   if(allowExtended&&rate>=16000000)extended=true;
   // Round the video payload up in 4 MiB steps. Allow some room for
   // audio and packet overhead in the longer window.
@@ -35,8 +89,8 @@ final class BufferPolicy {
   cap=tiny?8:small?16:24;
   seconds=low?4:6;
  }
- void reset(long now){heavy=extended=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
- void trim(long now){trimUntil=now+60000;level=lowSamples=0;}
+ void reset(long now){refillLeft=REFILL_MS;refillAfter=0;refillRuns=0;resetReserve();endWait();filling=heavy=extended=fullSmallWindow=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
+ void trim(long now){filling=false;trimUntil=now+60000;level=lowSamples=0;}
  void stress(long now){
   stalls++;lastStress=now;lowSamples=0;
   level=Math.min(3,level+1);
@@ -55,8 +109,12 @@ final class BufferPolicy {
   if(now<trimUntil)return Math.min(base,8);
   if(!heavy)return Math.min(cap,base+level*4);
   // Only allow a larger high-rate window on regular 64-bit devices.
-  if(extended)return Math.min(56,measured+level*4);
-  if(base==16)return Math.min(40,(measured==0?32:measured)+level*4);
+  // A brief low-rate scene must not shrink the initial budget while filling.
+  // This is a ceiling, not an upfront allocation.
+  int window=filling&&allowExtended?Math.max(32,measured):measured;
+  if(extended)return Math.min(56,window+level*4);
+  if(base==16)return Math.min(40,(window==0?32:window)+level*4);
+  if(fullSmallWindow)return cap;
   return Math.min(cap,base+6+level*4);
  }
  int ahead(){return extended?12:heavy?Math.max(target(),base==16?8:6):target();}
@@ -65,6 +123,8 @@ final class BufferPolicy {
   // A transient initial cache underrun must not impose the recovery
   // threshold used for a real stall, even on a previously weak channel.
   if(stalls==0)return "0.65";
+  if(slowRefill&&base==16)return level==1?"2.6":"3.2";
+  if(slowRefill&&base==10)return "2.2";
   if(base==6)return "0.9";
   if(base==8)return level<=1?"1.4":"1.9";
   if(base==10)return level<=1?"1.6":"2.2";
@@ -73,6 +133,33 @@ final class BufferPolicy {
  // Keep HLS prefetch while bounding a blocked segment request. FFmpeg
  // socket timeouts are in microseconds. Retry a failed open only once.
  static final String SEGMENT_OPTIONS="http_multiple=1,http_persistent=0,timeout=3000000,rw_timeout=3000000,seg_max_retry=1";
+ // Limit additional live latency to about 2 seconds per manual tune.
+ // Stop as soon as the reserve recovers. A second dip may use the remainder.
+ static final long REFILL_MS=40000;
+ long refillLeft=REFILL_MS,refillAfter;
+ int refillRuns;
+ void finishRefill(long now,long elapsed){
+  refillLeft=Math.max(0,refillLeft-Math.max(0,elapsed));
+  refillAfter=now+3000;
+ }
+ boolean refill(long now,long age,double before,double current,double flow,boolean active){
+  if(!heavy||base==6||now<trimUntil||age<2500||current<0||flow<0)return false;
+  if(active)return current<2.5;
+  if(refillRuns>=2||now<refillAfter||refillLeft<3000||age>60000||
+      before<0||before>=1.65||current>=1.4||flow>1.25)return false;
+  refillRuns++;
+  return true;
+ }
+ boolean filling;
+ void rendered(long now){
+  filling=heavy&&now>=trimUntil;
+ }
+ boolean prioritize(long now,long age,double secondsAhead){
+  if(!filling)return false;
+  double target=base==6?1:base==8?2:base==10?3:4;
+  if(now<trimUntil||age>=15000||secondsAhead>=target||secondsAhead<0&&age>3500)filling=false;
+  return filling;
+ }
  static boolean boundedHttp(String url,boolean highLive,boolean fallback){
   return highLive&&!fallback&&(url.regionMatches(true,0,"http://",0,7)||
       url.regionMatches(true,0,"https://",0,8))&&!archiveOrFile(url);

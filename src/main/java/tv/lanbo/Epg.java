@@ -92,12 +92,13 @@ final class Epg {
   final String address=custom(),customName=sources.current().name;final List<Playlist.Channel> channels=a.channels;
   final List<List<Show>> initial=rows;final long saved=last;final String origin=provider;
   final long now=System.currentTimeMillis();
+  final long priorStamp=historyNote.equals("历史节目已更新")?historyAttempt:0;
   if(hist){historyBusy=true;historyAttempt=now;historyNote="正在获取历史节目…";}
   else{loading=true;attempt=now;error="";}
   lastPairs=null;
   worker.execute(()->{
    android.os.Process.setThreadPriority(10);
-   List<List<Show>> data=initial;long ts=saved;String from=origin,issue="";
+   long historyStamp=priorStamp;List<List<Show>> data=initial;long ts=saved;String from=origin,issue="";
    try{
     if(gen!=generation)return;
     if(!hist&&!force&&initial.isEmpty()&&index.isFile()){
@@ -113,6 +114,12 @@ final class Epg {
        restored.add(list);
       }
       data=restored;ts=when;from=name;
+      if(in.available()>=8){
+       long stamp=in.readLong();historyStamp=stamp;
+       if(stamp>=midnight()&&stamp<=now)ui.post(()->{
+        if(gen==generation){historyAttempt=stamp;historyNote="历史节目已更新";}
+       });
+      }
      }catch(Exception ignored){}
     }
     if(!force&&ts>0&&data!=initial&&automatic&&(ts<midnight()||now-ts>=6*HOUR||coverage(data)==0)){
@@ -131,7 +138,7 @@ final class Epg {
        if(gen!=generation)return;
        if(hist){
         boolean past=false;
-        for(List<Show> l:fresh)if(!l.isEmpty()&&l.get(0).start<midnight()){past=true;break;}
+        for(List<Show> l:fresh)if(!l.isEmpty()&&l.get(0).start<midnight()&&l.get(0).end>now-7*DAY){past=true;break;}
         if(!past)throw new IOException();
        }else if(coverage(fresh)==0)throw new IOException();
        if(!hist&&ok){
@@ -140,7 +147,7 @@ final class Epg {
        }
        data=merge(data,fresh,hist);
        if(!hist){ts=now;String label=id==2?customName:labels[id];from=ok?from+" + "+label:label;}
-       save(gen,data,channels,ts,from);ok=true;
+       save(gen,data,channels,ts,from,hist?now:historyStamp);ok=true;
        if(hist||!fallback||coverage(data)==channels.size())break;
        final List<List<Show>> partial=data;final String partialName=from;
        ui.post(()->{if(gen==generation){rows=partial;last=now;provider=partialName;changed();}});
@@ -186,17 +193,22 @@ final class Epg {
   });
  }
  List<List<Show>> merge(List<List<Show>> old,List<List<Show>> fresh,boolean hist){
-  List<List<Show>> result=new ArrayList<>();long now=System.currentTimeMillis();
+  List<List<Show>> result=new ArrayList<>();long now=System.currentTimeMillis(),today=midnight();
   for(int i=0;i<fresh.size();i++){
    TreeMap<Long,Show> map=new TreeMap<>();
    List<Show> f=fresh.get(i);
-   if(i<old.size())for(Show s:old.get(i))if(s.end>now-7*DAY&&(hist||s.end<=now||f.isEmpty()))map.put(s.start,s);
-   for(Show s:f)if(!hist||s.end<=now)map.put(s.start,s);
+   // Replace a whole broadcast day, so a second provider's slightly
+   // different start times never duplicate the same programme.
+   Set<Long> days=new HashSet<>();
+   for(Show s:f)if(!hist||s.start<today)days.add((s.start+8*HOUR)/DAY);
+   if(i<old.size())for(Show s:old.get(i))
+    if(s.end>now-7*DAY&&!days.contains((s.start+8*HOUR)/DAY))map.put(s.start,s);
+   for(Show s:f)if(!hist||s.start<today)map.put(s.start,s);
    result.add(new ArrayList<>(map.values()));
   }
   return result;
  }
- void save(int gen,List<List<Show>> data,List<Playlist.Channel> channels,long ts,String name){
+ void save(int gen,List<List<Show>> data,List<Playlist.Channel> channels,long ts,String name,long historyStamp){
   File tmp=new File(index.getParentFile(),"index-"+System.nanoTime()+".part");
   try{
    try(DataOutputStream out=new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tmp)))){
@@ -205,6 +217,7 @@ final class Epg {
      out.writeUTF(channels.get(i).name);out.writeUTF(channels.get(i).tvg);out.writeInt(data.get(i).size());
      for(Show s:data.get(i)){out.writeLong(s.start);out.writeLong(s.end);out.writeUTF(s.title);}
     }
+    out.writeLong(historyStamp);
    }
    if(gen==generation&&tmp.renameTo(index)){
     new File(a.getCacheDir(),"guide.xml.gz").delete();
@@ -224,6 +237,29 @@ final class Epg {
  String detail(int i){
   String current=line(i,false),next=line(i,true);
   return (current.isEmpty()?loading?"正在获取节目表":"暂无节目单":current)+(next.isEmpty()?"":"\n下档  "+next);
+ }
+ // Expose explicit time ranges only for an empty past day. Never cache
+ // these as programme titles or overwrite a real schedule.
+ List<Show> schedule(int i,int day){
+  long from=midnight()-day*DAY;
+  List<Show> programmes=row(i);
+  if(day<1||day>6||i<0||i>=a.channels.size())return programmes;
+  for(Show s:programmes)if(s.start>=from&&s.start<from+DAY)return programmes;
+  List<Show> slots=new ArrayList<>(24);
+  Playlist.Channel channel=a.channels.get(i);
+  for(int h=0;h<24;h++){
+   long t=from+h*HOUR;
+   if(channel.replay(t,t+HOUR)!=null)
+    slots.add(new Show(t,t+HOUR,"按时段回看至 "+clock.format(new Date(t+HOUR))+"（暂无节目单）"));
+  }
+  return slots;
+ }
+ Show findReplay(int i,long start){
+  for(Show s:row(i))if(s.start==start)return s;
+  long diff=midnight()-start;
+  if(diff<=0||diff>6*DAY)return null;
+  for(Show s:schedule(i,(int)((diff+DAY-1)/DAY)))if(s.start==start)return s;
+  return null;
  }
  void dialog(int i){if(i>=0&&i<a.channels.size())new Sheets(a).schedule(i);}
  List<List<Show>> lastRows;

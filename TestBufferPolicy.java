@@ -1,7 +1,52 @@
 package tv.lanbo;
-
 public class TestBufferPolicy {
  static void checkUhdReserve(){
+  assert !BufferPolicy.SEGMENT_OPTIONS.contains("recv_buffer_size");
+  for(boolean tiny:new boolean[]{false,true}){
+   BufferPolicy box=new BufferPolicy(true,true,tiny,true);
+   for(int i=0;i<1000;i++){
+    long t=i*70000L;
+    box.reset(t);box.observe(3840,2160,-1);box.rendered(t);
+    assert box.limit(t)==(tiny?8:14);
+    assert box.prioritize(t+50,50,.8);
+    box.observe(3840,2160,24000000);
+    assert box.limit(t+200)==(tiny?8:16);
+    box.observe(3840,2160,8000000);
+    assert box.limit(t+400)==(tiny?8:16);
+    assert !box.prioritize(t+1000,1000,tiny?1:2);
+    box.trim(t+1100);assert box.limit(t+1100)<=8;
+    box.reset(t+1200);box.observe(3840,2160,35000000);
+    box.rendered(t+1400);assert !box.filling&&box.limit(t+1400)<=8;
+   }
+  }
+  assert BufferPolicy.SEGMENT_OPTIONS.contains("http_persistent=0");
+  BufferPolicy boxPolicy=new BufferPolicy(true,true,false);
+  boxPolicy.reset(0);boxPolicy.heavy=true;
+  assert !boxPolicy.refill(2000,2000,.7,.8,1,false);
+  assert !boxPolicy.refill(3000,3000,2,.8,.5,false);
+  assert !boxPolicy.refill(3000,3000,.5,.8,1.4,false);
+  assert boxPolicy.refill(4000,4000,.9,.8,.98,false);
+  assert boxPolicy.refill(6000,6000,.8,1.9,1.5,true);
+  assert !boxPolicy.refill(8000,8000,1.9,2.5,1.1,true);
+  boxPolicy.finishRefill(8000,4000);
+  assert boxPolicy.refillLeft==36000;
+  assert !boxPolicy.refill(9000,9000,.5,.4,.8,false);
+  assert boxPolicy.refill(12000,12000,.5,.4,.8,false);
+  boxPolicy.finishRefill(13000,1000);
+  assert !boxPolicy.refill(18000,18000,.5,.4,.8,false);
+  boxPolicy.reset(14000);
+  assert !boxPolicy.refill(18000,4000,.5,.5,1,false);
+  boxPolicy.heavy=true;
+  assert boxPolicy.refill(18000,4000,.5,.5,1,false);
+  assert boxPolicy.refillLeft==40000;
+  boxPolicy.finishRefill(56000,38000);
+  assert !boxPolicy.refill(60000,46000,.5,.4,.8,false);
+  boxPolicy.reset(61000);boxPolicy.heavy=true;
+  boxPolicy.trim(62000);
+  assert !boxPolicy.refill(63000,6000,.5,.5,1,true);
+  BufferPolicy minimal=new BufferPolicy(true,true,true);
+  minimal.heavy=true;
+  assert !minimal.refill(4000,4000,.8,.6,.9,false);
   String live="https://example.org/live?key=demo";
   assert BufferPolicy.boundedHttp(live,true,false);
   assert BufferPolicy.boundedHttp("http://example.org/stream",true,false);
@@ -10,6 +55,14 @@ public class TestBufferPolicy {
   assert !BufferPolicy.boundedHttp("rtsp://example.org/stream",true,false);
   assert !BufferPolicy.boundedHttp("http://example.org/v.mp4?x=1",true,false);
   BufferPolicy rich=new BufferPolicy(false,false,false,true);
+  rich.reset(0);
+  rich.rendered(50);assert !rich.filling;
+  rich.heavy=true;rich.rendered(100);
+  rich.observe(3840,2160,8000000);
+  assert rich.limit(4500)==32;
+  assert rich.prioritize(5000,4900,3.5)&&!rich.prioritize(6000,5900,4);
+  assert !rich.prioritize(7000,6900,2)&&rich.limit(7000)==16;
+  rich.rendered(8000);assert !rich.prioritize(23000,15000,.2);
   rich.reset(0);
   rich.observe(3840,2160,-1);
   assert rich.ahead()==8&&rich.limit(0)==32;
@@ -34,6 +87,8 @@ public class TestBufferPolicy {
     new BufferPolicy(false,false,false,false)}){
    b.reset(0);b.observe(3840,2160,35000000);
    assert !b.extended&&b.ahead()<=8&&b.limit(3000)<=36;
+   b.rendered(3100);assert b.prioritize(3700,600,.2);
+   b.reset(4200);assert !b.filling;
   }
  }
  public static void main(String[] args){
@@ -105,11 +160,50 @@ public class TestBufferPolicy {
   Playlist.markDuplicates(list);
   assert list.get(3).duplicate&&list.get(5).duplicate&&!list.get(4).duplicate;
   checkUhdReserve();
+  assert BufferPolicy.earlyDry(12000,.021)&&BufferPolicy.earlyDry(2900,0);
+  BufferPolicy margin=new BufferPolicy(false,false,false,true);
+  assert !margin.reserve(1.3,1.1,.92,false);
+  assert margin.reserve(1.1,.6,.96,false)&&margin.protect;
+  assert !margin.reserve(.6,1.2,1.2,false)&&margin.protect;
+  assert !margin.reserve(1.2,3.2,1.3,false)&&!margin.protect;
+  assert margin.reserve(4.6,3.2,.25,false);
+  for(int n=0;n<4;n++)margin.reserve(.45,.45,1,false);
+  assert !margin.protect;
+  margin.reset(0);assert !margin.protect&&margin.thinSamples==0;
+  assert !margin.reserve(-1,1.3,-1,false);
+  assert !margin.reserve(6,5,.2,false);
+  assert !margin.reserve(1.3,1.2,1.01,false);
+  assert !BufferPolicy.earlyDry(1000,.1)&&!BufferPolicy.earlyDry(12000,-1);
+  assert !BufferPolicy.earlyDry(12000,2)&&!BufferPolicy.earlyDry(40000,0);
+  assert tiny.firstRefill(true).equals("0.65")&&phone.firstRefill(false).equals("0.65");
+  assert phone.firstRefill(true).equals("1.0");
+  assert BufferPolicy.startupWait(3,0,0)&&BufferPolicy.startupWait(350,0,0);
+  assert !BufferPolicy.startupWait(360,0,0)&&!BufferPolicy.startupWait(2,1,0)&&!BufferPolicy.startupWait(2,0,1);
+  assert BufferPolicy.runningLow(1.557,.299,BufferPolicy.flow(38.59,40.09,1.557,.299,1500));
+  assert !BufferPolicy.runningLow(1.6,1.5,.95);
+  assert BufferPolicy.flow(38,1,1,0,1500)<0;
+  assert BufferPolicy.flow(1,2,-1,0,1500)<0;
+  BufferPolicy first=new BufferPolicy(false,false,false);
+  first.heavy=true;
+  first.stress(6000);
+  first.observeRefill(.405,.725,500,1250);
+  first.observeRefill(.725,.917,500,1750);
+  assert first.slowRefill&&first.recoveryWait().equals("2.6");
+  first.endWait();assert first.recoveryWait().equals("1.8");
+  first.observeRefill(.9,1.4,500,1600);
+  assert first.recoveryWait().equals("1.8");
+  first.endWait();
+  first.stress(7000);
+  first.observeRefill(.9,1.4,500,1600);
+  assert first.recoveryWait().equals("2.4");
+  first.slowRefill=true;
+  assert first.recoveryWait().equals("3.2");
+  first.reset(9000);
+  assert !first.slowRefill;
   ListStress.check(tiny,small);
   System.out.println("Buffer tiers, backoff, recovery and memory pressure OK");
  }
 }
-
 class ListStress {
  static void check(BufferPolicy tiny,BufferPolicy small){
   java.util.ArrayList<Playlist.Channel> large=new java.util.ArrayList<>(15000);

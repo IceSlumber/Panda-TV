@@ -18,7 +18,12 @@ final class StreamGuard {
  String appliedWait;
  double position=-1,buffer=-1;
  boolean alternative,waiting,stopped,highApplied,prebuffer;
- long drySince;
+ boolean earlyProtection,initialWait,drainedBeforePause;
+ final android.util.LruCache<String,Long> earlyDryUntil=new android.util.LruCache<>(48);
+ long drySince,lastSample,waitingSince;
+ double lastPos=-1;
+ int lastDrops;
+ long lastTraceIssue,lastReserveAlert;
  boolean fastRecovery,checkedStartup;
  final android.util.LruCache<String,Long> goodRoutes=new android.util.LruCache<>(32);
  // Session-only hints. No additional requests or persistent history.
@@ -34,20 +39,39 @@ final class StreamGuard {
  boolean enabled(){return a.prefs.getBoolean("resilient",true);}
  boolean reconnect(){return a.prefs.getBoolean("reconnect",true);}
  boolean canRun(){return !p.closed&&a.active&&p.attached&&!p.paused;}
+ boolean refilling;
+ long refillAt;
+ final Runnable endRefill=()->setRefill(false);
+ void setRefill(boolean on){
+  if(on==refilling)return;
+  if(on)refillAt=now();else policy.finishRefill(now(),now()-refillAt);
+  refilling=on;
+  p.ui.removeCallbacks(endRefill);
+  if(p.closed)return;
+  m.setPropertyString("speed",on?"0.95":"1");
+  if(on)p.ui.postDelayed(endRefill,policy.refillLeft);
+  a.trace.mark(on?"低余量补充":"恢复常速",false);
+ }
  void cancel(){
+  setRefill(false);
   p.ui.removeCallbacks(check);p.ui.removeCallbacks(retry);p.ui.removeCallbacks(confirmBuffer);waiting=false;
  }
  void begin(String url){
+  setRefill(false);
+  if(a.pos>=0&&a.pos<a.channels.size())a.trace.tune(a.pos+1,a.channels.get(a.pos).name);
   cancel();tuneAt=now();frameMs=0;retries=reconnects=0;alternative=stopped=fastRecovery=checkedStartup=false;
-  holdUntil=firstStall=recentStalls=0;policy.reset(tuneAt);
+  earlyProtection=false;holdUntil=firstStall=recentStalls=0;policy.reset(tuneAt);
   if(a.replaying==null&&enabled()&&!BufferPolicy.archiveOrFile(url)){
    policy.heavy=heavyUrls.get(url)!=null||a.pos>=0&&a.pos<a.channels.size()&&BufferPolicy.highName(a.channels.get(a.pos).name);
+   Long protect=earlyDryUntil.get(url);
+   earlyProtection=protect!=null&&protect>tuneAt;
    Long until=weakUntil.get(url);
    if(until!=null&&until>tuneAt)policy.level=1;
   }
   apply();
  }
  void started(){
+  drainedBeforePause=initialWait=policy.filling=false;policy.resetReserve();lastReserveAlert=0;lastSample=waitingSince=lastTraceIssue=0;lastPos=-1;lastDrops=0;policy.endWait();
   cancel();stopped=false;authError=false;startAt=lastMove=now();stableSince=drySince=0;position=buffer=-1;
   // Manual tunes render immediately. Only a reconnect may prebuffer.
   boolean live=a.replaying==null&&p.currentUrl!=null&&!BufferPolicy.archiveOrFile(p.currentUrl);
@@ -61,24 +85,32 @@ final class StreamGuard {
  void firstFrame(){
   if(waiting||stopped)return;
   long t=now();
-  if(frameMs==0)frameMs=t-tuneAt;
+  boolean first=frameMs==0;
+  if(first)frameMs=t-tuneAt;
   drySince=0;
   if(a.replaying==null&&enabled()){
    policy.observe((int)value("width"),(int)value("height"),value("video-bitrate"));
+   if(first)policy.rendered(t);
    apply();
   }
   if(stableSince==0)stableSince=t;
-  a.streamingUntil=t+1200;
+  a.streamingUntil=t+(policy.filling?2300:1200);
   lastMove=t;
  }
  void apply(){
   if(p.closed)return;
   boolean dynamic=enabled();
+  if(!dynamic)policy.filling=false;
+  if(!dynamic||now()<policy.trimUntil)setRefill(false);
   int level=dynamic?policy.level:0;
   int mb=dynamic||now()<policy.trimUntil?policy.limit(now()):policy.base;
   boolean high=dynamic&&policy.heavy&&now()>=policy.trimUntil;
   int seconds=high?policy.ahead():level==0?policy.seconds:policy.target();
   String wait=high?policy.recoveryWait():level==0?"0.65":policy.waitSeconds();
+  // No forced prebuffer. Only if mpv pauses by itself on a recently
+  // starved live stream, leave a little more media before resuming.
+  if(dynamic&&earlyProtection&&reconnects==0&&policy.stalls==0&&now()>=policy.trimUntil)
+   wait=policy.firstRefill(true);
   if(level==applied&&mb==limit&&high==highApplied&&seconds==ahead&&wait.equals(appliedWait))return;
   if(high&&p.currentUrl!=null)heavyUrls.put(p.currentUrl,true);
   if(limit!=mb)m.setPropertyString("demuxer-max-bytes",mb+"MiB");
@@ -94,27 +126,48 @@ final class StreamGuard {
  void trim(){
   policy.trim(now());holdUntil=now()+6000;apply();
  }
+ void resumedBuffer(){
+  waitingSince=0;drainedBeforePause=initialWait=false;
+  policy.endWait();apply();
+ }
  final Runnable confirmBuffer=this::confirmBuffering;
  void confirmBuffering(){
   if(!canRun()||waiting||stopped||!p.ready||!p.buffering)return;
   long t=now();
+  // A late first segment is already filling the initial window. Escalating
+  // the target here would prolong startup and count a false playback stall.
+  if(initialWait){
+   a.trace.mark("起播等待较长",true);
+   a.show("正在载入",false);
+   return;
+  }
   if(t-firstStall>60000||recentStalls==0){firstStall=t;recentStalls=0;}
   recentStalls++;
+  a.trace.mark("缓冲确认",true);
   if(p.currentUrl!=null&&a.replaying==null){
+   if(enabled()&&frameMs>0&&BufferPolicy.earlyDry(t-tuneAt-frameMs,buffer))
+    earlyDryUntil.put(p.currentUrl,t+600000);
    weakUntil.put(p.currentUrl,t+600000);
    if(!p.compatibility)p.probes.reject(p.currentUrl);
   }
   if(recentStalls>=3&&tryHd())return;
+  // A brief burst after sustained depletion is not evidence that the next
+  // segment will arrive in time. Do not lower the normal recovery floor.
+  if(drainedBeforePause&&highApplied&&a.replaying==null)policy.slowRefill=true;
   policy.stress(t);stableSince=0;apply();
   a.show("缓冲中",false);
  }
  void hiccup(){
   if(!canRun()||waiting||stopped)return;
   if(p.ready&&!p.buffering){
+   setRefill(false);
+   waitingSince=now();
    p.ui.removeCallbacks(check);p.ui.postDelayed(check,250);
    // Some HLS streams briefly signal paused-for-cache immediately after
    // PLAYBACK_RESTART. Keep startup settings until the first segment settles.
    long age=now()-tuneAt-frameMs;
+   initialWait=BufferPolicy.startupWait(age,reconnects,policy.stalls);
+   drainedBeforePause=!initialWait&&age>=2500&&policy.protect&&buffer>=0&&buffer<1.15;
    long delay=reconnects==0&&policy.stalls==0?Math.max(550,2200-age):550;
    p.ui.removeCallbacks(confirmBuffer);p.ui.postDelayed(confirmBuffer,delay);
   }
@@ -138,19 +191,59 @@ final class StreamGuard {
    double rate=value("video-bitrate");
    if(a.replaying==null&&enabled())policy.observe(0,0,rate);
    if(policy.heavy&&p.currentUrl!=null&&p.probe==ProbePolicy.Mode.QUICK)p.probes.reject(p.currentUrl);
-   if(policy.heavy&&buffer>=0&&buffer<2.0)a.streamingUntil=t+2000;
+   if(policy.prioritize(t,t-tuneAt-frameMs,buffer)||policy.heavy&&buffer>=0&&buffer<2.0)
+    a.streamingUntil=t+2000;
    if(!p.buffering||buffer<0||buffer>=0.15||buffer>previous+0.002)drySince=0;
    else if(drySince==0)drySince=t;
    if(cur>=0&&(position<0||Math.abs(cur-position)>0.05)){position=cur;lastMove=t;}
-   // A real-time stream can normally have little buffered data. Protect only
-   // after repeated samples with both low reserves and insufficient input.
-   boolean draining=false;
-   if(buffer>=0&&buffer<0.65&&t-startAt>4000){
-    double speed=value("cache-speed");
-    draining=rate>0&&speed>=0&&speed*8<rate*0.8;
+   // Distinguish incoming playable duration from video bitrate.
+   double speed=value("cache-speed");
+   long elapsed=t-lastSample;
+   double flow=BufferPolicy.flow(lastPos,cur,previous,buffer,elapsed);
+   int drops=p.drops();
+   Double sync=m.getPropertyDouble("avsync");
+   double skew=sync==null?-1:Math.abs(sync)*1000;
+   boolean reserveEntered=false;
+   boolean adaptive=enabled()&&a.replaying==null;
+   setRefill(adaptive&&p.bounded&&!p.buffering&&frameMs>0&&reconnects==0&&
+       cur>lastPos&&lastPos>=0&&drops-lastDrops<10&&skew<200&&
+       policy.refill(t,t-tuneAt-frameMs,previous,buffer,flow,refilling));
+   if(adaptive&&!initialWait&&t-startAt>2500)
+    reserveEntered=policy.reserve(previous,buffer,flow,p.buffering);
+   if(!adaptive)policy.resetReserve();
+   a.trace.sample(t,cur,buffer,rate,speed,drops,p.buffering,t-tuneAt,limit,applied,flow,earlyProtection,skew,policy.protect);
+   if(lastSample!=0&&t-startAt>4000&&t-lastTraceIssue>8000&&!p.buffering&&elapsed<=3000){
+    String issue=null;
+    if(drops-lastDrops>=5)issue="掉帧增加";
+    else if(lastPos>=0&&cur>=0&&(cur<lastPos-.5||cur-lastPos>elapsed*.001+1.5))issue="播放位置跳变";
+    else if(skew>300&&skew<60000)issue="音画偏差";
+    else if(t-lastMove>=3000&&buffer>=1)issue="有缓存但播放停滞";
+    if(issue!=null){a.trace.mark(issue,true);lastTraceIssue=t;}
+   }
+   lastSample=t;lastPos=cur;lastDrops=drops;
+   boolean draining=t-startAt>4000&&buffer>=0&&buffer<0.65&&
+       (flow>=0?flow<.8:rate>0&&speed>=0&&speed*8<rate*0.8);
+   if(earlyProtection&&(t-startAt>=35000||reconnects>0))earlyProtection=false;
+   if(adaptive){
+    if(t-startAt>2500){
+     if(reserveEntered&&!p.buffering&&t-lastReserveAlert>15000){
+      a.trace.mark("缓存余量偏低",true);lastReserveAlert=t;
+     }
+     if(policy.protect){
+      holdUntil=t+3000;a.streamingUntil=holdUntil;
+      // Remember repeated near-empty samples only for the affected URL.
+      if(policy.thinSamples>=2&&buffer<.85&&t-startAt<=35000&&
+         p.currentUrl!=null&&!earlyProtection&&policy.heavy){
+       earlyDryUntil.put(p.currentUrl,t+600000);
+       earlyProtection=true;
+      }
+     }
+    }
+    if(!initialWait&&p.buffering&&waitingSince!=0&&policy.heavy&&policy.base>=10&&t>=policy.trimUntil)
+     policy.observeRefill(previous,buffer,elapsed,t-waitingSince);
    }
    boolean stuck=p.buffering||t-lastMove>=2800;
-   if(frameMs>0&&t-tuneAt-frameMs>=2200)policy.sample(t,buffer,stuck||draining);
+   if(!initialWait&&frameMs>0&&t-tuneAt-frameMs>=2200)policy.sample(t,buffer,stuck||draining);
    apply();
    if(stuck||policy.lowSamples>=2){holdUntil=t+2500;a.streamingUntil=holdUntil;a.guide.protect("slow");}
    if(stuck)stableSince=0;
@@ -178,14 +271,17 @@ final class StreamGuard {
   cancel();stopped=true;p.ready=p.buffering=false;p.info="mpv · 已停止";p.ui.removeCallbacks(p.retryMissing);a.message=reason;a.show(reason,false);
  }
  void failed(){
+  setRefill(false);
   if(!canRun()||waiting||stopped)return;
-  if(authError){stop("访问被拒绝，请检查订阅授权");return;}
+  if(authError){a.trace.mark("授权失败",true);stop("访问被拒绝，请检查订阅授权");return;}
   if(!reconnect()||BufferPolicy.archiveOrFile(p.currentUrl)||retries>=6){
    stop("播放中断 · 左键重试");return;
   }
   p.ui.removeCallbacks(check);p.ui.removeCallbacks(confirmBuffer);p.ui.removeCallbacks(p.retryMissing);
+  a.trace.mark(fastRecovery?"快速重连":"连接中断",true);
   waiting=true;p.buffering=true;p.ready=false;
   goodRoutes.remove(p.currentUrl);
+  policy.endWait();
   if(!fastRecovery||policy.stalls==0)policy.stress(now());
   apply();a.guide.protect("reconnect");
   if(!"yes".equals(m.getPropertyString("idle-active")))m.command(new String[]{"stop"});
@@ -230,10 +326,10 @@ final class StreamGuard {
   }
   return null;
  }
- void paused(){p.ui.removeCallbacks(check);p.ui.removeCallbacks(retry);p.ui.removeCallbacks(confirmBuffer);}
+ void paused(){setRefill(false);p.ui.removeCallbacks(check);p.ui.removeCallbacks(retry);p.ui.removeCallbacks(confirmBuffer);}
  void resumed(){
   if(stopped||p.closed)return;
-  drySince=0;lastMove=startAt=now();
+  resumedBuffer();policy.resetReserve();lastSample=waitingSince=0;lastPos=-1;drySince=0;lastMove=startAt=now();
   if(waiting){p.ui.removeCallbacks(retry);p.ui.post(retry);}
   else if(p.currentUrl!=null){p.ui.removeCallbacks(check);p.ui.postDelayed(check,1500);}
  }
@@ -246,7 +342,7 @@ final class StreamGuard {
   return (a.guide.tiny?"极低内存":a.guide.small?"低内存":a.guide.low?"电视 / 节能":"标准")+"   ·   "+p.info+
     "\n"+(video==null?"正在载入":video+"  "+w+" × "+h)+"   ·   起播 "+(frameMs==0?"—":frameMs+" ms")+"   ·   掉帧 "+p.drops()+
     "\n本次加载 "+(p.loadedAt==0?"—":p.openedMs+" ms")+"   ·   播放准备 "+(p.loadedAt==0?"—":p.decodeMs+" ms")+"   ·   "+p.probe+
-    "\n当前缓冲 "+fmt(buffer," 秒")+"   ·   前向上限 "+limit+" MiB   ·   保护 "+applied+"/3"+
+    "\n当前缓冲 "+fmt(buffer," 秒")+"   ·   前向上限 "+limit+" MiB   ·   保护 "+applied+"/3"+(refilling?" · 0.95×":"")+
     "\n读取 "+fmt(speed/125000," Mbps")+"   ·   视频 "+fmt(rate/1000000," Mbps")+
     "\n缓冲 "+policy.stalls+" 次   ·   重连 "+reconnects+" 次   ·   "+(p.paused?"已暂停":waiting?"等待重连":alternative?"同台备用线路":"原始线路");
  }

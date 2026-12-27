@@ -77,8 +77,14 @@ final class Remote implements ServiceConnection {
   service=IData.Stub.asInterface(binder);
   try{service.listen(ip,client);}catch(RemoteException e){failed=true;}
  }
- public void onServiceDisconnected(ComponentName c){failed=true;}
- public void onBindingDied(ComponentName c){failed=true;}
+ void lost(){
+  failed=true;
+  app.lanHandler.post(()->{
+   if(app.active&&app.remote==this)app.restartLan();
+  });
+ }
+ public void onServiceDisconnected(ComponentName c){lost();}
+ public void onBindingDied(ComponentName c){lost();}
  public void onNullBinding(ComponentName c){failed=true;}
  void close(){
   failed=true;
@@ -128,6 +134,9 @@ final class Remote implements ServiceConnection {
    return new JSONObject().put("status",state.optString("epgStatus")).put("channels",data).toString().getBytes("UTF-8");
   }
   JSONObject req=new JSONObject(request);
+  if("diagnose".equals(req.optString("op"))){
+   return app.trace.snapshot(req.optLong("event",-1),req.optBoolean("all")).toString().getBytes("UTF-8");
+  }
   if("editLink".equals(req.optString("op"))){
    FutureTask<String> lookup=new FutureTask<>(()->{
     if(app.remote!=this)throw new IOException();
@@ -147,7 +156,7 @@ final class Remote implements ServiceConnection {
    FutureTask<String> read=new FutureTask<>(()->{
     Epg g=app.epg;int offset=Math.max(0,Math.min(6,req.optInt("day",0)));
     long start=g.midnight()-offset*Epg.DAY;JSONArray items=new JSONArray();
-    if(!app.channels.isEmpty())for(Epg.Show show:g.row(app.pos)){
+    if(!app.channels.isEmpty())for(Epg.Show show:g.schedule(app.pos,offset)){
      if(show.start<start||show.start>=start+Epg.DAY)continue;
      items.put(new JSONArray().put(show.start).put(show.end).put(show.title).put(app.channels.get(app.pos).replay(show.start,show.end)!=null));
     }

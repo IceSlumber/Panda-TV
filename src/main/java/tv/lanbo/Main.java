@@ -22,6 +22,7 @@ public class Main extends Activity {
  LinearLayout panel;
  Guide guide; Epg epg;
  PlaybackBar notice;
+ final PlaybackTrace trace=new PlaybackTrace();
  MpvPlayer player;
  List<Channel> channels=new ArrayList<>();
  int pos;
@@ -35,10 +36,10 @@ public class Main extends Activity {
  void commitSource(){
   if(pendingSource==null)return;
   prefs.edit().putString("data",pendingData).putString("base",pendingBase).putString("source",pendingSource).apply();
-  clearPending();savePosition.run();message="";
+  sources.commitEdit();clearPending();savePosition.run();message="";
  }
  void clearPending(){
-  lanHandler.removeCallbacks(sourceTimeout);previousChannels=null;pendingBase=pendingSource=pendingData=null;
+  sources.staged=null;lanHandler.removeCallbacks(sourceTimeout);previousChannels=null;pendingBase=pendingSource=pendingData=null;
  }
  void rollback(boolean restart){
   if(pendingSource==null)return;
@@ -115,6 +116,7 @@ public class Main extends Activity {
   }else home();
  }
  final Remote.Session lanSession=new Remote.Session();
+ final LanGuard lanGuard=new LanGuard(this);
  int missingNetwork;
  volatile Remote remote;
  TextView lanAddress; ImageView qr;
@@ -141,7 +143,7 @@ public class Main extends Activity {
    try{
     missingNetwork=ip==null?missingNetwork+1:0;
     if(remote!=null&&(!remote.healthy()||missingNetwork>=3||ip!=null&&!remote.host.equals(ip+":8978")))stopRemote();
-    if(ip!=null&&remote==null)remote=new Remote(Main.this,ip);
+    if(ip!=null&&remote==null){remote=new Remote(Main.this,ip);lanGuard.bind(ip);}
     lanStatus=remote==null?"等待 Wi-Fi 或有线网络，连接后自动开启":!remote.ready()?"正在连接局域网…":"http://"+remote.host+"\n同一局域网可免配对控制和查看订阅网址  ·  进入后台自动关闭";
    }catch(Exception ex){if(remote==null)lanStatus="局域网管理暂不可用，正在重试（端口 8978）";}
    if(lanAddress!=null&&!lanStatus.contentEquals(lanAddress.getText())){lanAddress.setText(lanStatus);Sheets.code(Main.this);}
@@ -151,10 +153,47 @@ public class Main extends Activity {
  String audioInfo(){
   return player==null?"mpv":player.info;
  }
- void stopRemote(){if(remote!=null){remote.close();remote=null;}}
+ void restartLan(){
+  if(!active)return;
+  stopRemote();lanHandler.removeCallbacks(ensureLan);
+  lanStatus="正在重新启动局域网服务…";
+  if(lanAddress!=null){lanAddress.setText(lanStatus);Sheets.code(this);}
+  ensureLan.run();
+ }
+ void testLan(TextView result){
+  Remote before=remote;
+  if(before==null||!before.ready()){result.setText("尚未就绪，请检查网络或点恢复连接");return;}
+  result.setText("检测中…");
+  long version=listVersion;
+  networkCheck.execute(()->{
+   boolean success=false;
+   String reach=null;
+   HttpURLConnection c=null;
+   try{
+    c=(HttpURLConnection)new URL("http://"+before.host+"/api").openConnection(Proxy.NO_PROXY);
+    c.setConnectTimeout(1800);c.setReadTimeout(4000);c.setDoOutput(true);
+    c.setRequestProperty("Content-Type","application/json");
+    byte[] data=("{\"op\":\"status\",\"instance\":\""+before.instance+"\",\"listVersion\":"+version+"}").getBytes("UTF-8");
+    c.setFixedLengthStreamingMode(data.length);
+    try(OutputStream out=c.getOutputStream()){out.write(data);}
+    reach=c.getHeaderField("X-Lanbo-Reach");
+    try(InputStream in=c.getInputStream()){success=before.instance.equals(new org.json.JSONObject(DataPipe.read(in)).optString("instance"));}
+   }catch(Exception ignored){}finally{if(c!=null)c.disconnect();}
+   final String verdict=!success?"接口未响应，请点恢复连接":
+       "tls".equals(reach)?"收到 HTTPS 请求，请在浏览器使用 http:// 地址":
+       "mobile".equals(reach)?"近一分钟收到移动浏览器的接口请求":
+       "mobileWeb".equals(reach)?"已向移动浏览器发送网页，尚未收到接口请求":
+       "api".equals(reach)?"近一分钟收到外部接口请求，未识别到移动浏览器":
+       "web".equals(reach)?"网页已发送，未收到控制请求，请刷新浏览器":
+       "本机正常，近一分钟无外部请求，请检查网络";
+   lanHandler.post(()->{if(remote==before&&result.isAttachedToWindow())result.setText(verdict);});
+  });
+ }
+ void stopRemote(){lanGuard.release();if(remote!=null){remote.close();remote=null;}}
  void setMode(int m){
-  if(m<0||m>2)return;
-  prefs.edit().putInt("mpvMode",m).apply();if(!channels.isEmpty())play(pos);
+  if(m<0||m>2)throw new IllegalArgumentException();
+  prefs.edit().putInt("mpvMode",m).apply();
+  if(!channels.isEmpty()&&(replaying==null||!replay(pos,replaying)))play(pos);
  }
  void settings(){new Sheets(this).settings();}
  Dialog settingsDialog;
@@ -194,7 +233,7 @@ public class Main extends Activity {
    if(!busy&&pendingSource==null)message="";
    try{
     if(op.equals("sourceSave")){
-     Sources.Entry e=sources.save(req.optString("id"),req.optString("name"),req.optString("url"),req.optBoolean("direct"));
+     Sources.Entry e=sources.save(req.optString("id"),req.optString("name"),req.optString("url"),req.optBoolean("direct"),req.optBoolean("use"));
      if(req.optBoolean("use"))sources.use(e);
     }else if(op.equals("sourceUse"))sources.use(sources.byId(v));
     else if(op.equals("sourceDelete"))sources.remove(sources.byId(v));
@@ -215,8 +254,8 @@ public class Main extends Activity {
   }catch(IllegalArgumentException ex){return new org.json.JSONObject().put("error",ex.getMessage());}
   if(op.equals("replay")){
    if(!req.optString("channelKey").equals(channelKey))throw new IOException();
-   boolean ok=false;for(Epg.Show show:epg.row(pos))if(show.start==Long.parseLong(v)){ok=replay(pos,show);break;}
-   if(!ok)throw new IOException();
+   Epg.Show show=epg.findReplay(pos,Long.parseLong(v));
+   if(show==null||!replay(pos,show))return new org.json.JSONObject().put("error","该时段不可回看，请刷新节目单");
   }
   if(op.equals("epg"))epg.refresh(true);
   if(op.equals("localAspect")){
@@ -235,7 +274,9 @@ public class Main extends Activity {
    if(op.equals("retry"))play(pos);
    if(op.equals("play")){int i=Integer.parseInt(v);if(i<0||i>=n)throw new IOException();play(i);}
   }
-  if(!op.equals("status")&&settingsDialog!=null)settingsDialog.dismiss();
+  // Read-only history/refresh work should not close a settings dialog
+  // that another viewer is navigating on the TV.
+  if(!op.equals("status")&&!op.equals("guideHistory")&&!op.equals("epg")&&settingsDialog!=null)settingsDialog.dismiss();
   if(namesFor!=channels){
    namesFor=channels;names=new org.json.JSONArray();
    for(Channel c:channels)names.put(c.name);
@@ -251,7 +292,7 @@ public class Main extends Activity {
   boolean delta=op.equals("status")&&remote!=null&&remote.instance.equals(req.optString("instance"))&&req.optLong("listVersion",-1)==listVersion;
   org.json.JSONObject result=new org.json.JSONObject().put("listVersion",listVersion);
   if(!delta)result.put("epg",pairs).put("channels",names);
-  return result.put("guide",config).put("replayAt",replaying==null?0:replaying.start).put("stage",replaying==null?stage:"回看 · "+replaying.title).put("sources",sources.list(false)).put("activeId",current==null?"":current.id).put("loading",busy||pendingSource!=null).put("epgStatus",epg.summary).put("pos",pos).put("audio",audioInfo()).put("mode",mode()).put("aspect",aspect()).put("localAspect",localAspect()).put("channelKey",channelKey).put("message",busy?"正在载入…":message).put("source",sources.label());
+  return result.put("guide",config).put("replayAt",replaying==null?0:replaying.start).put("stage",stage).put("replayTitle",replaying==null?"":replaying.title).put("sources",sources.list(false)).put("activeId",current==null?"":current.id).put("loading",busy||pendingSource!=null).put("epgStatus",epg.summary).put("pos",pos).put("audio",audioInfo()).put("mode",mode()).put("aspect",aspect()).put("localAspect",localAspect()).put("channelKey",channelKey).put("message",busy?"正在载入…":message).put("source",sources.label());
  }
 
  void home(){
@@ -335,7 +376,7 @@ public class Main extends Activity {
     }
     String content=raw,origin=base;
     runOnUiThread(()->{
-     if(isDestroyed())return;busy=false;if(!active&&!restore){message="切换已取消，请在前台重试";return;}
+     if(isDestroyed())return;busy=false;if(!active&&!restore){sources.staged=null;message="切换已取消，请在前台重试";return;}
      if(!restore){
       savePosition.run();previousChannels=channels;previousPos=pos;
       Sources.Entry target=sources.find(src);
@@ -346,7 +387,7 @@ public class Main extends Activity {
      }
      namesFor=null;names=null;channels=next;epg.reset();play(Math.min(pos,next.size()-1));
     });
-   }catch(Exception ex){runOnUiThread(()->{busy=false;message="无法读取节目源，请检查网络、地址或列表格式";hide.run();if(channels.isEmpty())home();toast("无法读取节目源，请检查网络、地址或列表格式");});}
+   }catch(Exception ex){runOnUiThread(()->{busy=false;sources.staged=null;message="无法读取节目源，请检查网络、地址或列表格式";hide.run();if(channels.isEmpty())home();toast("无法读取节目源，请检查网络、地址或列表格式");});}
   });
  }
 
@@ -387,8 +428,8 @@ public class Main extends Activity {
   if(player==null)player=new MpvPlayer(this);
   player.load(url);
  }
- protected void onStart(){super.onStart();active=true;lanHandler.removeCallbacks(ensureLan);ensureLan.run();epg.resume();if(!channels.isEmpty())play(pos);}
- protected void onStop(){if(pendingSource!=null)rollback(false);lanHandler.removeCallbacks(savePosition);savePosition.run();notice.dismiss();lanHandler.removeCallbacks(ensureLan);lanAddress=null;epg.stop();guide.close();stopRemote();if(settingsDialog!=null)settingsDialog.dismiss();active=false;if(player!=null){player.release();player=null;}super.onStop();}
+ protected void onStart(){super.onStart();active=true;lanGuard.start();lanHandler.removeCallbacks(ensureLan);ensureLan.run();epg.resume();if(!channels.isEmpty())play(pos);}
+ protected void onStop(){lanGuard.stop();if(pendingSource!=null)rollback(false);lanHandler.removeCallbacks(savePosition);savePosition.run();notice.dismiss();lanHandler.removeCallbacks(ensureLan);lanAddress=null;epg.stop();guide.close();stopRemote();if(settingsDialog!=null)settingsDialog.dismiss();active=false;if(player!=null){player.release();player=null;}super.onStop();}
  public void onTrimMemory(int level){
   super.onTrimMemory(level);
   if(guide!=null&&level>=10)guide.trim();

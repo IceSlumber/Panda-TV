@@ -49,6 +49,17 @@ hr{border:none;border-top:1px solid var(--line);margin:16px 0}.rail{display:flex
 #days{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin:9px 0}#days button{font-size:12px;padding:9px 0}
 #shows{max-height:267px;overflow:auto;margin-top:6px}#shows>*{display:block;white-space:normal;overflow-wrap:anywhere;margin:0;width:100%;text-align:left;padding:9px 4px;font-size:13px;border-bottom:1px solid var(--line)}
 #stage{overflow-wrap:anywhere}
+nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
+#health{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0}
+#health div,#tracePlot{background:#0a1627;border-radius:14px;padding:12px}
+#health b{font:600 20px system-ui;display:block;margin-top:4px}
+#tracePlot canvas{width:100%;height:118px;display:block}
+#tracePlot .head{font-size:12px;color:var(--muted)}
+#events{display:grid;gap:6px;max-height:270px;overflow:auto}
+#events button{white-space:normal;text-align:left;font-size:13px;padding:10px}
+#events button.chosen{background:#143a40;color:var(--green)}
+#diagnose h3{overflow-wrap:anywhere}#diagnose small{display:block}
+@media(max-width:480px){nav{gap:2px 6px}nav button{font-size:13px;padding:10px 0}}
 </style>
 <header><div class="brand"><svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#184965"/><path d="M9 8L27 20 9 32Z" fill="#549aff"/><path d="M17 8L35 20 17 32Z" fill="#60eed1"/></svg>蓝波直播<small>局域网遥控器</small></div><div class="tag" id="link">正在连接</div></header>
 <div id="msg" role="status"></div><div id="toast" role="status" hidden></div>
@@ -58,11 +69,20 @@ hr{border:none;border-top:1px solid var(--line);margin:16px 0}.rail{display:flex
 <svg class="wave" viewBox="0 0 300 260" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="o"><stop stop-color="#4bc1ff" stop-opacity="0"/><stop offset="1" stop-color="#62efd0"/></linearGradient></defs><g fill="none" stroke="url(#o)" id="waves"></g></svg>
 <div class="head"><div class="live" id="live"><svg width="17" height="16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M2 6v5m4-9v12m4-10v8m4-6v4"/></svg><span id="stage">正在播放</span></div><span id="number"></span></div>
 <h1 id="now"></h1><div id="program"></div><p id="next"></p>
-<div class="controls"><button onclick="send('prev')"><svg viewBox="0 0 20 20"><path d="M4 4v12m12-12L7 10l9 6Z"/></svg>上一台</button><button class="hot" onclick="send('retry')"><svg viewBox="0 0 20 20"><path d="M4 6a7 7 0 1 1 0 8M4 2v5h5"/></svg>重新播放</button><button onclick="send('next')"><svg viewBox="0 0 20 20"><path d="M16 4v12M4 4l9 6-9 6Z"/></svg>下一台</button></div>
+<div class="controls"><button onclick="send('prev')"><svg viewBox="0 0 20 20"><path d="M4 4v12m12-12L7 10l9 6Z"/></svg>上一台</button><button class="hot" onclick="send('retry')"><svg viewBox="0 0 20 20"><path d="M4 6a7 7 0 1 1 0 8M4 2v5h5"/></svg><span id="retryLabel">重新播放</span></button><button onclick="send('next')"><svg viewBox="0 0 20 20"><path d="M16 4v12M4 4l9 6-9 6Z"/></svg>下一台</button></div>
 </section>
 <section id="settings">
-<nav><button id="mobile" data-tab="channels">频道</button><button data-tab="picture">画面与解码</button><button data-tab="sources">节目源</button><button data-tab="guide">节目表</button></nav>
-<div id="picture"><h3>全局画面比例</h3><div class="rail" id="ratios"></div><small>适用于所有跟随全局设置的频道</small><hr>
+<nav><button id="mobile" data-tab="channels">频道</button><button data-tab="picture">画面与解码</button><button data-tab="sources">节目源</button><button data-tab="guide">节目表</button><button data-tab="diagnose">播放诊断</button></nav>
+<div id="diagnose" hidden>
+<div class="head"><h3 id="traceTitle">实时播放</h3><button class="plain" id="saveTrace">导出 JSON</button></div>
+<small id="traceInfo" role="status">等待采样</small><div id="health"></div>
+<div id="tracePlot"><div class="head"><b class="current">可播放缓存 · 秒</b><span id="plotMax"></span></div>
+<canvas id="plot" width="720" height="236" aria-label="可播放缓存曲线"></canvas>
+<div class="head"><span id="plotLeft"></span><span id="plotRight"></span></div></div>
+<small id="flowInfo"></small><hr><div class="head"><h3>异常记录</h3><button class="plain" id="traceNow">回到实时</button></div>
+<p>仅保留最近 12 条，含事发前 60 秒和后 15 秒的可用采样。退出进程后清空。</p>
+<div id="events"></div><p>读取速度为播放器估算值。分片停顿时可能保留上次读数。导出包含频道名称与时间，不含订阅链接。</p>
+</div><div id="picture"><h3>全局画面比例</h3><div class="rail" id="ratios"></div><small>适用于所有跟随全局设置的频道</small><hr>
 <div class="head"><h3 id="channelTitle">当前频道比例</h3><button class="plain" id="follow" onclick="changeLocal(-1)">跟随全局</button></div>
 <div class="rail" id="local"></div><small id="localHint"></small><hr>
 <h3>mpv 解码</h3><div class="row"><select id="mode" aria-label="mpv 解码"><option value="2">自动硬解优先</option><option value="1">兼容硬解</option><option value="0">软件解码</option></select><button onclick="send('mode',$('mode').value)">应用并重播</button></div><p id="detail"></p></div>
@@ -116,7 +136,10 @@ for(let i=0;i<22;i++){
 }
 let state,timer,seq=0,editId='',lastSettings='picture',toastTimer;
 const compact=matchMedia('(max-width:800px)');
+let traceTimer,traceId=-1,traceBusy=false;
 function tab(key){
+ clearTimeout(traceTimer);
+ if(key==='diagnose')traceTimer=setTimeout(refreshTrace,0);
  if(key==="guide")setTimeout(schedule,0);
  if(key!=='channels')lastSettings=key;
  $('main').classList.toggle('browse',key==='channels');
@@ -221,7 +244,7 @@ function saveRule(){
  if(!Number.isInteger(days)||days<1||days>7){toast('请填写 1 至 7 天');return}
  send('replayRule','',{channelKey:ruleKey,rule:$('rule').value.trim(),days})
 }
-let day=0,token=0,optionsDirty=false,scheduleRetry;
+let day=0,token=0,optionsDirty=false,scheduleRetry,shownKey='',shownDay=-1;
 for(const id of ['auto','fallback'])$(id).onchange=()=>optionsDirty=true;
 const china=t=>new Date(t+28800000).toISOString();
 for(let i=0;i<7;i++){
@@ -231,6 +254,9 @@ for(let i=0;i<7;i++){
 async function schedule(){
  if(!state||$('guide').hidden)return;
  const id=++token,key=state.channelKey;
+ if(shownKey!==key||shownDay!==day){
+  $('shows').textContent='正在读取节目单…';shownKey=key;shownDay=day
+ }
  Array.from($('days').children).forEach((b,i)=>b.classList.toggle('hot',day===i));
  $('gChannel').textContent=state.channels[state.pos]||'暂无频道';
  clearTimeout(scheduleRetry);scheduleRetry=null;
@@ -242,7 +268,7 @@ async function schedule(){
   for(const [start,end,title,can] of data.items){
    const live=start<=Date.now()&&end>Date.now();
    let el=text(can?'button':'p',china(start).slice(11,16)+'　'+(can?'▶ 回看':live?'直播中':end<=Date.now()?'已播':'预告')+'　'+title);
-   if(can)el.onclick=()=>send('replay',String(start),{channelKey:key});
+   if(can)el.onclick=()=>{if(key===state.channelKey&&shownDay===day)send('replay',String(start),{channelKey:key})};
    if(live)el.className='current';list.append(el);
    if(live)list.scrollTop=el.offsetTop-list.firstChild.offsetTop
   }
@@ -322,14 +348,15 @@ async function send(op='status',value='',extra={}){
   if(!s.error&&!Array.isArray(s.channels))throw Error();
   failures=0;poll(s.guide?.busy||s.loading||s.stage==='缓冲中'?1100:6500);
   if(s.error){queue.length=0;toast(s.error);poll(0);return}
-  if(op==='sourceSave'||op==='sourceDelete'){cancelEdit();toast(op==='sourceDelete'?'已删除':'节目源已保存')}
+  if(op==='sourceSave'||op==='sourceDelete'){cancelEdit();toast(op==='sourceDelete'?'已删除':s.loading?'正在验证节目源':'节目源已保存')}
   if(op==='sourceUse')cancelEdit();
   if(op==='guideSourceSave'||op==='guideSourceDelete'){cancelGuide();toast(op==='guideSourceSave'?'节目表源已保存':'已删除')}
   if(op==='guideSourceUse'){cancelGuide();toast('已切换首选节目表源')}
   if(op==='epg')toast('已请求更新节目表');
   if(op==='mode')toast('已应用解码设置');
   if(!state||state.activeId!==s.activeId||state.loading!==s.loading||JSON.stringify(state.sources)!==JSON.stringify(s.sources))sources(s);
-  $('stage').textContent=s.stage;
+  $('stage').textContent=s.replayAt?'回看 · '+s.stage:s.stage;
+  $('retryLabel').textContent=s.replayAt?'返回直播':'重新播放';
   document.querySelectorAll('.controls button').forEach(b=>b.disabled=!s.channels.length);
   if(!state&&!s.channels.length)tab('sources');
   if(state&&state.activeId!==s.activeId)$('search').value='';
@@ -345,9 +372,9 @@ async function send(op='status',value='',extra={}){
   if(ruleKey&&ruleKey!==s.channelKey)closeRule();
   $('ruleOpen').disabled=!s.channelKey||s.loading;
   $('history').textContent=(day&&g.history?g.history+' · ':'')+g.replayInfo;
-  if(!state||state.instance!==s.instance||state.channelKey!==s.channelKey||state.guide.busy!==g.busy||state.guide.replayInfo!==g.replayInfo||op==='replayRule'||op==='guideClear'||state.epgStatus!==s.epgStatus)setTimeout(schedule,0);
+  if(!state||state.instance!==s.instance||state.channelKey!==s.channelKey||state.listVersion!==s.listVersion||state.guide.history!==g.history||state.guide.busy!==g.busy||state.guide.replayInfo!==g.replayInfo||op==='replayRule'||op==='guideClear'||state.epgStatus!==s.epgStatus)setTimeout(schedule,0);
   let pair=s.epg[s.pos]||[];
-  $('program').textContent=s.replayAt?china(s.replayAt).slice(5,16).replace('T',' ')+'　'+s.stage.slice(5):pair[0]||'暂无节目单';
+  $('program').textContent=s.replayAt?china(s.replayAt).slice(5,16).replace('T',' ')+'　'+(s.replayTitle||s.stage.slice(5)):pair[0]||'暂无节目单';
   $('next').textContent=s.replayAt?(pair[0]?'正在直播　'+pair[0]:''):pair[1]?'下档　'+pair[1]:'';
   if(!state||state.mode!==s.mode)$('mode').value=s.mode;
   const follow=s.localAspect<0;
@@ -367,4 +394,68 @@ async function send(op='status',value='',extra={}){
  }finally{if(current===seq){pending=false;command=false;if(queue.length)send(...queue.shift())}}
 }
 $('go').onclick=()=>{if(!command){controller?.abort();seq++;pending=false;send()}};send()
+
+const traceTime=n=>new Date(n).toLocaleTimeString('zh-CN',{hour12:false});
+function renderTrace(data){
+ const items=data.events.slice().reverse(), chosen=items.find(e=>e.t===traceId);
+ const rows=chosen?chosen.points:data.recent;
+ if(!chosen)traceId=-1;
+ const point=chosen||rows[rows.length-1], samples=rows.filter(p=>p.kind==='sample'&&p.ch===point.ch);
+ const startTune=rows.filter(p=>p.kind==='选台'&&(!chosen||p.t<=chosen.t)).pop();
+ const v=samples.filter(p=>(!chosen||p.t<=chosen.t)&&(!startTune||p.t>=startTune.t)).pop();
+ $('traceTitle').textContent=point?point.ch+' · '+point.name:'等待播放';
+ $('traceInfo').textContent=chosen?traceTime(chosen.wall)+' · '+chosen.kind+' · 事发前读数':
+  v?traceTime(v.wall)+' · '+(v.waiting?'等待数据':'播放采样')+' · 选台后 '+Math.floor(v.age/1000)+' 秒':'等待采样';
+ $('flowInfo').textContent=v&&v.flow!=null?'每秒补充 '+v.flow.toFixed(2)+' 秒可播内容 · '+(v.reserve?'优先补充缓存':v.earlyProtection?'前段保护':'常规策略')+(v.avOffsetMs==null?'':' · 音画偏差 '+v.avOffsetMs.toFixed(0)+' ms'):'';
+ const cards=$('health');cards.textContent='';
+ for(const [key,label,unit] of [['buffer','缓存',' 秒'],['read','读取',' Mbps'],['video','视频码率',' Mbps'],['drops','累计掉帧',' 帧']]){
+  const box=document.createElement('div');box.append(text('small',label),text('b',v&&v[key]!=null?v[key].toFixed(key==='drops'?0:1)+unit:'—'));cards.append(box)
+ }
+ const canvas=$('plot'),ctx=canvas.getContext('2d'),max=Math.max(4,...samples.map(p=>Math.ceil(p.buffer||0)));
+ ctx.clearRect(0,0,720,236);
+ const end=chosen?chosen.t+15000:data.now,start=end-(chosen?75000:60000);
+ const x=t=>720*(t-start)/(end-start);
+ ctx.lineWidth=2;ctx.strokeStyle='#24354c';
+ for(let y of [15,115,215]){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(720,y);ctx.stroke()}
+ ctx.lineWidth=4;ctx.strokeStyle='#62efd0';ctx.beginPath();
+ let prev;
+ for(const p of rows){
+  if(p.kind==='选台'||p.ch!==point.ch){prev=null;continue}
+  if(p.buffer==null)continue;
+  const xx=x(p.t),yy=215-200*p.buffer/max;
+  if(!prev||p.t-prev.t>3500||p.ch!==prev.ch)ctx.moveTo(xx,yy);else ctx.lineTo(xx,yy);prev=p
+ }
+ ctx.stroke();
+ if(chosen){ctx.strokeStyle='#ffd48d';ctx.beginPath();ctx.moveTo(x(chosen.t),0);ctx.lineTo(x(chosen.t),236);ctx.stroke()}
+ $('plotMax').textContent='0 – '+max+' 秒';
+ $('plotLeft').textContent=chosen?'事发前 60 秒':'60 秒前';$('plotRight').textContent=chosen?'事发后 15 秒':'现在';
+ const list=$('events');list.textContent='';
+ if(!items.length)list.append(text('small','暂无异常记录'));
+ for(const e of items){
+  const b=text('button',traceTime(e.wall)+'  ·  '+e.name+'  ·  '+e.kind);
+  if(e===chosen)b.className='chosen';
+  b.onclick=()=>{traceId=e.t;refreshTrace()};list.append(b)
+ }
+}
+async function refreshTrace(){
+ clearTimeout(traceTimer);
+ if(document.hidden||$('diagnose').hidden)return;
+ if(traceBusy){traceTimer=setTimeout(refreshTrace,500);return}
+ traceBusy=true;
+ const id=traceId;
+ try{
+  const data=await request(JSON.stringify({op:'diagnose',event:id}),false,true);
+  if(traceId===id)renderTrace(data)
+ }catch(e){$('traceInfo').textContent='采样暂不可用，稍后重试'}
+ finally{traceBusy=false;clearTimeout(traceTimer);if(!$('diagnose').hidden&&!document.hidden)traceTimer=setTimeout(refreshTrace,traceId===id?3000:0)}
+}
+$('traceNow').onclick=()=>{traceId=-1;refreshTrace()};
+document.addEventListener('visibilitychange',refreshTrace);
+$('saveTrace').onclick=async()=>{
+ try{
+  const data=await request('{"op":"diagnose","all":true}',false,true);
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='Lanbo-diagnostics-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)
+ }catch(e){toast('导出失败，请稍后重试')}
+};
 </script></html>

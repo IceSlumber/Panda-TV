@@ -43,7 +43,8 @@ final class XmlGuide {
   checkpoint(gen,background);
   File tmp=File.createTempFile("xmltv-",".part",a.getCacheDir());
   try{
-   download(url,tmp,gen,background);
+   if(source==0||source==3)new BaoerPage().download(a,tmp,source==3);
+   else download(url,tmp,gen,background);
    for(List<Show> row:parse(tmp,channels,source,gen,background)){
     p.out.writeInt(row.size());
     for(Show show:row){p.out.writeLong(show.start);p.out.writeLong(show.end);p.send(show.title);}
