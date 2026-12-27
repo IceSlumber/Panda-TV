@@ -61,6 +61,8 @@ nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
 #diagnose h3{overflow-wrap:anywhere}#diagnose small{display:block}
 @media(max-width:480px){nav{gap:2px 6px}nav button{font-size:13px;padding:10px 0}}
 #liveCache{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}#liveCache button{padding:9px 2px}
+#liveDetails summary{color:var(--green);padding:12px 0;cursor:pointer}
+#health b{font-size:clamp(14px,3.8vw,19px);font-variant-numeric:tabular-nums}
 </style>
 <header><div class="brand"><svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#184965"/><path d="M9 8L27 20 9 32Z" fill="#549aff"/><path d="M17 8L35 20 17 32Z" fill="#60eed1"/></svg>蓝波直播<small>局域网遥控器</small></div><div class="tag" id="link">正在连接</div></header>
 <div id="msg" role="status"></div><div id="toast" role="status" hidden></div>
@@ -76,18 +78,19 @@ nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
 <nav><button id="mobile" data-tab="channels">频道</button><button data-tab="picture">画面与解码</button><button data-tab="sources">节目源</button><button data-tab="guide">节目表</button><button data-tab="diagnose">播放诊断</button></nav>
 <div id="diagnose" hidden>
 <div class="head"><h3 id="traceTitle">实时播放</h3><button class="plain" id="saveTrace">导出 JSON</button></div>
-<small id="traceInfo" role="status">等待采样</small><div id="health"></div>
+<div id="traceSlot"><div id="monitor"><small id="traceInfo" role="status">等待采样</small><div id="health"></div>
 <div id="tracePlot"><div class="head"><b class="current">可播放缓存 · 秒</b><span id="plotMax"></span></div>
 <canvas id="plot" width="720" height="236" aria-label="可播放缓存曲线"></canvas>
 <div class="head"><span id="plotLeft"></span><span id="plotRight"></span></div></div>
-<small id="flowInfo"></small><hr><div class="head"><h3>异常记录</h3><button class="plain" id="traceNow">回到实时</button></div>
+<small id="flowInfo"></small></div></div><hr><div class="head"><h3>异常记录</h3><button class="plain" id="traceNow">回到实时</button></div>
 <p>仅保留最近 12 条，含事发前 60 秒和后 15 秒的可用采样。退出进程后清空。</p>
 <div id="events"></div><p>读取速度为播放器估算值。分片停顿时可能保留上次读数。导出包含频道名称与时间，不含订阅链接。</p>
 </div><div id="picture"><h3>全局画面比例</h3><div class="rail" id="ratios"></div><small>适用于所有跟随全局设置的频道</small><hr>
 <div class="head"><h3 id="channelTitle">当前频道比例</h3><button class="plain" id="follow" onclick="changeLocal(-1)">跟随全局</button></div>
 <div class="rail" id="local"></div><small id="localHint"></small><hr>
 <h3>直播缓存</h3><div class="rail" id="liveCache"><button onclick="send('liveCache','0')">4 路</button><button onclick="send('liveCache','1')">6 路</button><button onclick="send('liveCache','2')">8 路</button><button onclick="send('liveCache','3')">关闭</button></div>
-<small id="cacheHint"></small><hr>
+<small id="cacheHint"></small>
+<details id="liveDetails"><summary>实时可播余量与码率</summary><div id="cacheSlot"></div><small>虚线为目标。纵轴随采样范围变化，读取速度为播放器估算值。</small></details><hr>
 <div class="head"><h3>换台反转</h3><button id="reverseTune" aria-pressed="false" onclick="send('reverseTune',state?.reverseTune?'0':'1')">关</button></div>
 <small>反转遥控器上下键、频道加减键和手机上下滑动。网页上一台、下一台仍按列表顺序。</small><hr>
 <h3>mpv 解码</h3><div class="row"><select id="mode" aria-label="mpv 解码"><option value="2">自动硬解优先</option><option value="1">兼容硬解</option><option value="0">软件解码</option></select><button onclick="send('mode',$('mode').value)">应用并重播</button></div><p id="detail"></p></div>
@@ -142,9 +145,18 @@ for(let i=0;i<22;i++){
 let state,timer,seq=0,editId='',lastSettings='picture',toastTimer;
 const compact=matchMedia('(max-width:800px)');
 let traceTimer,traceId=-1,traceBusy=false;
+function watching(){return !document.hidden&&(!$('diagnose').hidden||(!$('picture').hidden&&$('liveDetails').open))}
+function placeMonitor(){
+ clearTimeout(traceTimer);
+ const mini=$('diagnose').hidden;
+ if(mini)traceId=-1;
+ $(mini?'cacheSlot':'traceSlot').append($('monitor'));
+ if(watching())traceTimer=setTimeout(refreshTrace,0)
+}
+$('liveDetails').ontoggle=placeMonitor;
 function tab(key){
  clearTimeout(traceTimer);
- if(key==='diagnose')traceTimer=setTimeout(refreshTrace,0);
+
  if(key==="guide")setTimeout(schedule,0);
  if(key!=='channels')lastSettings=key;
  $('main').classList.toggle('browse',key==='channels');
@@ -152,6 +164,7 @@ function tab(key){
   let on=t.dataset.tab===key;t.classList.toggle('active',on);t.setAttribute('aria-pressed',String(on));
   if(t.dataset.tab!=='channels')$(t.dataset.tab).hidden=!on
  });
+ placeMonitor()
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 tab(compact.matches?'channels':'picture');
@@ -408,36 +421,47 @@ $('go').onclick=()=>{if(!command){controller?.abort();seq++;pending=false;send()
 const traceTime=n=>new Date(n).toLocaleTimeString('zh-CN',{hour12:false});
 function renderTrace(data){
  const items=data.events.slice().reverse(), chosen=items.find(e=>e.t===traceId);
- const rows=chosen?chosen.points:data.recent;
+ let rows=chosen?chosen.points:data.recent;
+ if(!chosen){
+  for(let i=rows.length-1;i>=0;i--)if(rows[i].kind==='选台'){rows=rows.slice(i);break}
+ }
  if(!chosen)traceId=-1;
  const point=chosen||rows[rows.length-1], samples=rows.filter(p=>p.kind==='sample'&&p.ch===point.ch);
  const startTune=rows.filter(p=>p.kind==='选台'&&(!chosen||p.t<=chosen.t)).pop();
- const v=samples.filter(p=>(!chosen||p.t<=chosen.t)&&(!startTune||p.t>=startTune.t)).pop();
+ let v=samples.filter(p=>(!chosen||p.t<=chosen.t)&&(!startTune||p.t>=startTune.t)).pop();
+ if(!chosen&&v&&data.now-v.t>=4000)v=null;
  $('traceTitle').textContent=point?point.ch+' · '+point.name:'等待播放';
  $('traceInfo').textContent=chosen?traceTime(chosen.wall)+' · '+chosen.kind+' · 事发前读数':
   v?traceTime(v.wall)+' · '+(v.waiting?'等待数据':'播放采样')+' · 选台后 '+Math.floor(v.age/1000)+' 秒':'等待采样';
  $('flowInfo').textContent=v&&v.flow!=null?'每秒补充 '+v.flow.toFixed(2)+' 秒可播内容 · '+(v.reserve?'优先补充缓存':v.earlyProtection?'前段保护':'常规策略')+(v.avOffsetMs==null?'':' · 音画偏差 '+v.avOffsetMs.toFixed(0)+' ms'):'';
  const cards=$('health');cards.textContent='';
- for(const [key,label,unit] of [['buffer','缓存',' 秒'],['read','读取',' Mbps'],['video','视频码率',' Mbps'],['drops','累计掉帧',' 帧']]){
-  const box=document.createElement('div');box.append(text('small',label),text('b',v&&v[key]!=null?v[key].toFixed(key==='drops'?0:1)+unit:'—'));cards.append(box)
+ for(const [key,label,unit] of [['buffer','当前可播',' 秒'],['target','目标时长',' 秒'],['read','实时读取',' Mbps'],['video','视频码率',' Mbps'],['drops','累计掉帧',' 帧'],['limit','前向上限',' MiB']]){
+  const box=document.createElement('div');box.append(text('small',label),text('b',v&&v[key]!=null?(key==='target'&&!v[key]?'关闭':v[key].toFixed(['drops','limit','target'].includes(key)?0:2)+unit):'—'));cards.append(box)
  }
- const canvas=$('plot'),ctx=canvas.getContext('2d'),max=Math.max(4,...samples.map(p=>Math.ceil(p.buffer||0)));
+ const canvas=$('plot'),ctx=canvas.getContext('2d'),values=samples.map(p=>p.buffer).filter(Number.isFinite);
+ const lo=values.length?Math.min(...values):0,hi=values.length?Math.max(...values):1;
+ const pad=Math.max(.05,(hi-lo)*.12),min=Math.max(0,lo-pad),max=hi+pad;
+ const yFor=n=>215-200*(n-min)/(max-min);
  ctx.clearRect(0,0,720,236);
  const end=chosen?chosen.t+15000:data.now,start=end-(chosen?75000:60000);
  const x=t=>720*(t-start)/(end-start);
  ctx.lineWidth=2;ctx.strokeStyle='#24354c';
  for(let y of [15,115,215]){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(720,y);ctx.stroke()}
+ if(v&&v.target>0&&v.target>=min&&v.target<=max){
+  ctx.strokeStyle='#ffd48d';ctx.setLineDash([10,8]);ctx.beginPath();ctx.moveTo(0,yFor(v.target));ctx.lineTo(720,yFor(v.target));ctx.stroke();ctx.setLineDash([])
+ }
  ctx.lineWidth=4;ctx.strokeStyle='#62efd0';ctx.beginPath();
  let prev;
  for(const p of rows){
   if(p.kind==='选台'||p.ch!==point.ch){prev=null;continue}
-  if(p.buffer==null)continue;
-  const xx=x(p.t),yy=215-200*p.buffer/max;
+  if(p.buffer==null){if(p.kind==='sample')prev=null;continue}
+  const xx=x(p.t),yy=yFor(p.buffer);
   if(!prev||p.t-prev.t>3500||p.ch!==prev.ch)ctx.moveTo(xx,yy);else ctx.lineTo(xx,yy);prev=p
  }
  ctx.stroke();
+ if(prev){ctx.fillStyle='#62efd0';ctx.beginPath();ctx.arc(x(prev.t),yFor(prev.buffer),5,0,Math.PI*2);ctx.fill()}
  if(chosen){ctx.strokeStyle='#ffd48d';ctx.beginPath();ctx.moveTo(x(chosen.t),0);ctx.lineTo(x(chosen.t),236);ctx.stroke()}
- $('plotMax').textContent='0 – '+max+' 秒';
+ $('plotMax').textContent=min.toFixed(2)+' – '+max.toFixed(2)+' 秒';
  $('plotLeft').textContent=chosen?'事发前 60 秒':'60 秒前';$('plotRight').textContent=chosen?'事发后 15 秒':'现在';
  const list=$('events');list.textContent='';
  if(!items.length)list.append(text('small','暂无异常记录'));
@@ -449,15 +473,15 @@ function renderTrace(data){
 }
 async function refreshTrace(){
  clearTimeout(traceTimer);
- if(document.hidden||$('diagnose').hidden)return;
+ if(!watching())return;
  if(traceBusy){traceTimer=setTimeout(refreshTrace,500);return}
  traceBusy=true;
  const id=traceId;
  try{
   const data=await request(JSON.stringify({op:'diagnose',event:id}),false,true);
-  if(traceId===id)renderTrace(data)
- }catch(e){$('traceInfo').textContent='采样暂不可用，稍后重试'}
- finally{traceBusy=false;clearTimeout(traceTimer);if(!$('diagnose').hidden&&!document.hidden)traceTimer=setTimeout(refreshTrace,traceId===id?3000:0)}
+  if(watching()&&traceId===id)renderTrace(data)
+ }catch(e){$('health').textContent='';$('flowInfo').textContent='';$('traceInfo').textContent='采样暂不可用，稍后重试'}
+ finally{traceBusy=false;clearTimeout(traceTimer);if(watching())traceTimer=setTimeout(refreshTrace,traceId===id?3000:0)}
 }
 $('traceNow').onclick=()=>{traceId=-1;refreshTrace()};
 document.addEventListener('visibilitychange',refreshTrace);

@@ -239,7 +239,7 @@ final class StreamGuard {
    if(adaptive&&!initialWait&&t-startAt>2500)
     reserveEntered=policy.reserve(previous,buffer,flow,p.buffering);
    if(!adaptive)policy.resetReserve();
-   a.trace.sample(t,cur,buffer,rate,speed,drops,p.buffering,t-tuneAt,limit,applied,flow,earlyProtection,skew,policy.protect);
+   a.trace.sample(t,cur,buffer,rate,speed,drops,p.buffering,t-tuneAt,limit,applied,flow,earlyProtection,skew,policy.protect,a.replaying==null?ahead:-1);
    if(lastSample!=0&&t-startAt>4000&&t-lastTraceIssue>8000&&!p.buffering&&elapsed<=3000){
     String issue=null;
     if(drops-lastDrops>=5)issue="掉帧增加";
@@ -370,9 +370,9 @@ final class StreamGuard {
   return (a.guide.tiny?"极低内存":a.guide.small?"低内存":a.guide.low?"电视 / 节能":"标准")+"   ·   "+p.info+
     "\n"+(video==null?"正在载入":video+"  "+w+" × "+h)+"   ·   起播 "+(frameMs==0?"—":frameMs+" ms")+"   ·   掉帧 "+p.drops()+
     "\n本次加载 "+(p.loadedAt==0?"—":p.openedMs+" ms")+"   ·   播放准备 "+(p.loadedAt==0?"—":p.decodeMs+" ms")+"   ·   "+p.probe+
-    "\n当前缓冲 "+fmt(buffer," 秒")+"   ·   前向上限 "+limit+" MiB   ·   保护 "+applied+"/3"+(refilling?" · 0.95×":"")+
-    "\n读取 "+fmt(speed/125000," Mbps")+"   ·   视频 "+fmt(rate/1000000," Mbps")+
+    "\n当前缓冲 "+precise(buffer," 秒")+"   ·   前向上限 "+limit+" MiB   ·   保护 "+applied+"/3"+(refilling?" · 0.95×":"")+
+    "\n读取 "+precise(speed/125000," Mbps")+"   ·   视频 "+precise(rate/1000000," Mbps")+
     "\n缓冲 "+policy.stalls+" 次   ·   重连 "+reconnects+" 次   ·   "+(p.paused?"已暂停":waiting?"等待重连":alternative?"同台备用线路":"原始线路");
  }
- String fmt(double v,String unit){return v<0?"—":String.format(Locale.ROOT,"%.1f",v)+unit;}
+ static String precise(double v,String unit){return v<0?"—":String.format(Locale.ROOT,"%.2f",v)+unit;}
 }

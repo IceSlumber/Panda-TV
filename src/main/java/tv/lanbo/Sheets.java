@@ -262,28 +262,44 @@ final class Sheets {
  }
  void liveCache(){
   pad();title(root,"直播缓存");
-  TextView hint=label("更改后重载直播。并发为上限，实际余量受源站、网络和内存影响。",13,false);
-  a.add(root,hint,38,2);
+  LinearLayout row=layout(true),choices=layout(false),stats=layout(false);
+  space(root,row,6);
+  row.addView(choices,Math.min(dp(190),a.root.getWidth()/3),-1);
+  slot(row,stats,12);stats.setBackground(a.bg(0x77061625));stats.setPadding(dp(12),dp(9),dp(12),dp(9));
   TextView focus=null;
   for(int i=0;i<4;i++){
    int mode=i;
-   String line=i==3?"关闭缓存   ·   仅保留播放必需缓冲":
-     new String[]{"标准","加大","最大"}[i]+"   ·   "+BufferPolicy.lanes(i)+" 路   ·   目标 "+BufferPolicy.reserve(i)+" 秒   ·   "+a.cacheMiB(i)+" MiB";
+   String line=i==3?"关闭缓存":new String[]{"标准","加大","最大"}[i]+"  ·  "+BufferPolicy.lanes(i)+" 路  ·  "+BufferPolicy.reserve(i)+" 秒";
    boolean chosen=i==a.cacheMode();
-   TextView item=button(a,line+(chosen?"    ✓":""),chosen,()->{
+   TextView item=button(a,line+(chosen?"  ✓":""),chosen,()->{
     a.setCacheMode(mode);dialog.dismiss();a.toast("已应用直播缓存设置");
    });
    if(chosen)focus=item;
-   space(root,item,6);
+   space(choices,item,i==0?0:6);
   }
-  TextView status=label("",13,false);a.add(root,status,32,6);
-  show(550,350,false);focus.requestFocus();
-  status.post(new Runnable(){public void run(){
+  TextView now=label("",17,true),rates=label("",13,false),scale=label("",12,false);
+  now.setTextColor(a.mint);
+  a.add(stats,now,28,0);a.add(stats,rates,25,0);
+  ReserveChart chart=new ReserveChart(a);space(stats,chart,5);
+  a.add(stats,scale,21,4);
+  TextView hint=label("切换档位将重载直播。读取速度为估算值，分片间隔可能保留上次读数。",12,false);
+  a.add(root,hint,27,4);
+  show(700,352,false);focus.requestFocus();
+  now.post(new Runnable(){public void run(){
    if(!dialog.isShowing())return;
+   long t=android.os.SystemClock.elapsedRealtime();
+   java.util.List<PlaybackTrace.Point> points=a.trace.current(t);
+   PlaybackTrace.Point last=points.isEmpty()?null:points.get(points.size()-1);
    StreamGuard g=a.player==null?null:a.player.guard;
-   status.setText(g==null||a.replaying!=null?"仅用于直播，内存紧张时自动降低上限":
-       "当前可播 "+g.fmt(g.buffer," 秒")+"    ·    当前上限 "+g.limit+" MiB    ·    仅用内存");
-   status.postDelayed(this,1500);
+   boolean live=g!=null&&a.replaying==null;
+   boolean fresh=live&&last!=null&&t-last.time<4000&&last.time>=g.startAt;
+   int goal=live?g.ahead:0;
+   now.setText(!live?"仅用于直播":"当前可播 "+(fresh?StreamGuard.precise(last.values[1]," 秒"):"—")+"    ·    "+(goal>0?"目标 "+goal+" 秒":"预读关闭"));
+   rates.setText("实时读取 "+(fresh?StreamGuard.precise(last.values[3]," Mbps"):"—")+"    视频码率 "+(fresh?StreamGuard.precise(last.values[2]," Mbps"):"—"));
+   if(!live)points.clear();
+   chart.update(points,t,goal);
+   scale.setText("近 60 秒    "+chart.range+"    "+(live?"上限 "+g.limit+" MiB":""));
+   now.postDelayed(this,1000);
   }});
  }
  void performance(){

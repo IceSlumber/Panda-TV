@@ -20,7 +20,7 @@ final class PlaybackTrace {
   JSONObject json()throws JSONException{
    JSONObject o=new JSONObject().put("t",time).put("wall",wall).put("ch",channel).put("name",name).put("kind",kind);
    if(kind.equals("sample")){
-    String[] keys={"position","buffer","video","read","drops","waiting","age","limit","tier","flow","earlyProtection","avOffsetMs","reserve"};
+    String[] keys={"position","buffer","video","read","drops","waiting","age","limit","tier","flow","earlyProtection","avOffsetMs","reserve","target"};
     for(int i=0;i<keys.length;i++){
      double v=values[i];
      if(v>=0&&!Double.isInfinite(v))o.put(keys[i],Math.round(v*1000)/1000.0);
@@ -49,8 +49,17 @@ final class PlaybackTrace {
   lastError=0;
   mark("选台",false);
  }
- synchronized void sample(long t,double pos,double buffer,double rate,double speed,int drops,boolean waiting,long age,int limit,int tier,double flow,boolean protect,double skew,boolean reserve){
-  add(new Point(t,channel,name,"sample",pos,buffer,rate/1e6,speed/125000,drops,waiting?1:0,age,limit,tier,flow,protect?1:0,skew,reserve?1:0),false);
+ synchronized void sample(long t,double pos,double buffer,double rate,double speed,int drops,boolean waiting,long age,int limit,int tier,double flow,boolean protect,double skew,boolean reserve,int target){
+  add(new Point(t,channel,name,"sample",pos,buffer,rate/1e6,speed/125000,drops,waiting?1:0,age,limit,tier,flow,protect?1:0,skew,reserve?1:0,target),false);
+ }
+ synchronized List<Point> current(long now){
+  trim(now);
+  ArrayList<Point> points=new ArrayList<>(recent.size());
+  for(Point p:recent){
+   if(p.kind.equals("选台"))points.clear();
+   else if(p.kind.equals("sample"))points.add(p);
+  }
+  return points;
  }
  synchronized void mark(String label,boolean incident){
   add(new Point(SystemClock.elapsedRealtime(),channel,name,label),incident);

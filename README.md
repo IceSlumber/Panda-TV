@@ -10,16 +10,30 @@
 
 > **使用前请确认网络环境。** 应用不附带直播频道、账号或录像，需自行导入有权使用的节目源。播放器在前台时默认开启免配对 HTTP 管理。同一局域网的其他设备可以控制播放、查看完整订阅网址和修改设置。请只在可信网络使用，不要将端口映射到公网。
 
-## 下载蓝波直播 v2.7.3
+## 下载蓝波直播 v2.7.4
 
 支持 Android 6.0 及以上的 ARM 设备。两个安装包功能相同，各自只包含一种架构。请按 Android 系统支持的 ABI 选择，64 位处理器运行 32 位系统时请选 32 位专版。可用 `adb shell getprop ro.product.cpu.abilist` 查看，列表含 `arm64-v8a` 时优先选 64 位。
 
 | 安装包 | 适用设备 | 下载大小 |
 | --- | --- | ---: |
-| [64 位专版 · arm64-v8a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/Lanbo-Live-v2.7.3-arm64-v8a.apk) | 运行 64 位 Android 的 ARM 手机、平板、电视或盒子 | 34.2 MB |
-| [32 位专版 · armeabi-v7a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/Lanbo-Live-v2.7.3-armeabi-v7a.apk) | 运行 32 位 Android 的 ARM 盒子，ABI 为 `armeabi-v7a` | 30.8 MB |
+| [64 位专版 · arm64-v8a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.4/Lanbo-Live-v2.7.4-arm64-v8a.apk) | 运行 64 位 Android 的 ARM 手机、平板、电视或盒子 | 34.2 MB |
+| [32 位专版 · armeabi-v7a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.4/Lanbo-Live-v2.7.4-armeabi-v7a.apk) | 运行 32 位 Android 的 ARM 盒子，ABI 为 `armeabi-v7a` | 30.8 MB |
 
-在电视上可以用 U 盘传入 APK 后安装。升级时请使用同一签名的安装包，避免卸载导致订阅和本地设置丢失。发布页提供 [SHA-256 校验文件](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.3/SHA256SUMS.txt)。
+在电视上可以用 U 盘传入 APK 后安装。升级时请使用同一签名的安装包，避免卸载导致订阅和本地设置丢失。发布页提供 [SHA-256 校验文件](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.7.4/SHA256SUMS.txt)。
+
+## v2.7.4 · 实时缓存监控与局域网播放诊断
+
+在 **设置 → mpv 解码 → 直播缓存** 查看当前频道的可播余量。手机浏览器也可以打开局域网管理，进入 **画面与解码 → 直播缓存 → 实时可播余量与码率**。
+
+| 当前可播 | 目标时长 | 实时读取 | 视频码率 |
+| ---: | ---: | ---: | ---: |
+| 19.97 秒 | 20 秒 | 37.28 Mbps | 34.20 Mbps |
+
+上表为手机测试期间的一次采样。**当前可播**来自 mpv 对已缓存媒体时长的估算，**目标时长**是播放器希望提前读入的时长。分片下载有间隔，读取速度可能短时保留上次读数。判断网络是否能跟上播放时，先看最近 60 秒的可播余量是否持续下降。
+
+曲线纵轴会自动缩放。目标落在显示范围内时，虚线表示目标。即使曲线起伏明显，也请先看纵轴数值，确认变化是几秒还是几百分之一秒。换台后只显示新频道的曲线。
+
+[查看 v2.7.4 发布说明](docs/RELEASE-v2.7.4.md)
 
 ## v2.7.3 · 多路并行补流与九宫格预览
 
