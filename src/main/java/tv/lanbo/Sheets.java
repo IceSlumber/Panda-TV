@@ -486,17 +486,18 @@ final class Sheets {
    if(index>=a.channels.size()||!dialog.isShowing())return;
    rows.removeAllViews();long now=System.currentTimeMillis(),begin=g.midnight()-selected[0]*Epg.DAY;
    int y=0;boolean replay=false;
+   final int rowHeight=39,rowGap=8;
    for(Epg.Show s:g.schedule(index,selected[0])){
     if(s.start<begin||s.start>=begin+Epg.DAY)continue;
     boolean past=s.end<=now,live=!past&&s.start<=now,can=past&&a.channels.get(index).replay(s.start,s.end)!=null;
     replay|=can;
-    if(live)y=Math.max(0,rows.getChildCount()-1)*dp(43);
+    if(live)y=Math.max(0,rows.getChildCount()-1)*(dp(rowHeight)+dp(rowGap));
     TextView b=button(a,g.clock.format(new Date(s.start))+(live?"     直播中    ":can?"     ▶ 回看    ":past?"     已播        ":"     预告        ")+s.title,live,()->{
      dialog.dismiss();if(live)a.play(index);else a.replay(index,s);
     });
     b.setGravity(Gravity.CENTER_VERTICAL);b.setPadding(dp(12),0,dp(8),0);b.setEllipsize(android.text.TextUtils.TruncateAt.END);
     if(!live&&!can){b.setOnClickListener(null);b.setClickable(false);b.setTextColor(a.muted);}
-    a.add(rows,b,39,4);
+    a.add(rows,b,rowHeight,rows.getChildCount()==0?0:rowGap);
    }
    if(rows.getChildCount()==0)a.add(rows,label(g.loading||g.historyBusy?"正在读取…":"该日期暂无节目记录",14,false),44,0);
    int top=y;scroll.post(()->scroll.scrollTo(0,top));

@@ -47,7 +47,10 @@ hr{border:none;border-top:1px solid var(--line);margin:16px 0}.rail{display:flex
 #guide input[type=checkbox]{display:inline;width:auto;accent-color:var(--green)}
 #guide select,#xml,#guide .head{margin:9px 0}#guide .head{flex-wrap:wrap;font-size:14px}
 #days{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin:9px 0}#days button{font-size:12px;padding:9px 0}
-#shows{max-height:267px;overflow:auto;margin-top:6px}#shows>*{display:block;white-space:normal;overflow-wrap:anywhere;margin:0;width:100%;text-align:left;padding:9px 4px;font-size:13px;border-bottom:1px solid var(--line)}
+#shows{max-height:308px;overflow:auto;margin-top:8px;padding:4px 8px 4px 4px}
+#shows>*{display:block;white-space:normal;overflow-wrap:anywhere;margin:0;width:100%;text-align:left;padding:10px 12px;font-size:13px;min-height:44px}
+#shows>*+*{margin-top:8px}
+#shows>p{background:#0b1929;border-radius:11px}
 #stage{overflow-wrap:anywhere}
 nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
 #health{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0}
@@ -283,13 +286,15 @@ async function schedule(){
   let list=$('shows');list.textContent='';
   if(data.key!==key){poll(0);return}
   if(!data.items.length){list.append(text('p','暂无该日记录'));return}
+  let currentRow;
   for(const [start,end,title,can] of data.items){
    const live=start<=Date.now()&&end>Date.now();
    let el=text(can?'button':'p',china(start).slice(11,16)+'　'+(can?'▶ 回看':live?'直播中':end<=Date.now()?'已播':'预告')+'　'+title);
    if(can)el.onclick=()=>{if(key===state.channelKey&&shownDay===day)send('replay',String(start),{channelKey:key})};
    if(live)el.className='current';list.append(el);
-   if(live)list.scrollTop=el.offsetTop-list.firstChild.offsetTop
+   if(live)currentRow=el
   }
+  if(currentRow)list.scrollTop=currentRow.offsetTop-list.firstChild.offsetTop
  }catch(e){if(id===token){$('shows').textContent='正在恢复节目表连接…';scheduleRetry=setTimeout(()=>{if(!document.hidden&&id===token)schedule()},4500)}}
 }
 const labels=['原始','铺满屏幕','16:9','4:3','1:1','21:9'];
