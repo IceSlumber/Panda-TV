@@ -32,11 +32,18 @@ final class PlaybackBar extends View {
  @Override protected void onMeasure(int w,int h){
   int width=MeasureSpec.getSize(w),height=MeasureSpec.getSize(h);
   unit=Math.min(width/900f,height/430f);
-  setMeasuredDimension(width,Math.round(unit*88));
+  // Keep the whole card above the overscan area, without scaling the video.
+  int bottom=a.guide.television?Math.max(Math.round(unit*16),Math.round(height*.055f)):Math.round(unit*16);
+  setMeasuredDimension(width,Math.round(unit*86)+bottom);
  }
  void text(Canvas c,String s,float x,float y,float max,float size,int color,boolean bold){
   pen.setTypeface(bold?medium:Typeface.DEFAULT);pen.setTextSize(size);pen.setColor(color);
-  c.drawText(TextUtils.ellipsize(s,pen,max,TextUtils.TruncateAt.END).toString(),x,y,pen);
+  String line=s.replace('\n',' ').replace('\r',' ').trim();
+  float measured=pen.measureText(line);
+  if(measured>max)pen.setTextSize(Math.max(size*.87f,size*max/measured));
+  // Coordinates denote the centre of the line rather than its baseline.
+  float baseline=y-(pen.ascent()+pen.descent())*.5f;
+  c.drawText(TextUtils.ellipsize(line,pen,max,TextUtils.TruncateAt.END).toString(),x,baseline,pen);
  }
  void rect(Canvas c,float x,float y,float w,float h,float radius,int color){
   pen.setColor(color);c.drawRoundRect(x,y,x+w,y+h,radius,radius,pen);
@@ -46,25 +53,25 @@ final class PlaybackBar extends View {
   if(unit<=0)return;
   c.save();c.scale(unit,unit);
   float sw=getWidth()/unit,w=Math.min(560,sw*.60f);
-  c.translate((sw-w)/2,4);
-  pen.setShader(new LinearGradient(0,0,w,68,new int[]{0xf3103043,0xf0071729,0xf2102437},null,Shader.TileMode.CLAMP));
-  c.drawRoundRect(0,0,w,68,15,15,pen);pen.setShader(null);
+  c.translate((sw-w)/2,8);
+  pen.setShader(new LinearGradient(0,0,w,78,new int[]{0xf3103043,0xf0071729,0xf2102437},null,Shader.TileMode.CLAMP));
+  c.drawRoundRect(0,0,w,78,15,15,pen);pen.setShader(null);
   pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(.9f);
-  rect(c,0,0,w,68,15,0x44c4eaff);
+  rect(c,0,0,w,78,15,0x66c4eaff);
   pen.setStyle(Paint.Style.FILL);
   if(a.channels.isEmpty()||a.busy||a.pos>=a.channels.size()){
-   text(c,status,24,41,w-48,18,white,true);c.restore();return;
+   text(c,status,24,39,w-48,18,white,true);c.restore();return;
   }
   String name=a.channels.get(a.pos).name;
   String number=String.format(Locale.US,"%02d",a.pos+1);
   float left=number.length()<=2?66:88;
-  text(c,number,18,45,left-21,number.length()<=2?31:number.length()<=3?26:19,aqua,true);
+  text(c,number,18,39,left-21,number.length()<=2?31:number.length()<=3?26:19,aqua,true);
   float split=left+118;
-  text(c,name,left,30,split-left-10,18,white,true);
+  text(c,name,left,26,split-left-10,18,white,true);
   int signal=live?aqua:status.contains("失败")?0xffff9579:0xffffcc75;
-  dot(c,left+4,47,3.6f,signal);
-  text(c,live?(a.replaying==null?"直播":"回看"):status,left+15,52,split-left-21,13,signal,true);
-  rect(c,split,15,1,38,.5f,0x36c4d9e7);
+  dot(c,left+4,54,3.6f,signal);
+  text(c,live?(a.replaying==null?"直播":"回看"):status,left+15,54,split-left-21,13,signal,true);
+  rect(c,split,15,1,48,.5f,0x36c4d9e7);
 
   long now=System.currentTimeMillis();Epg.Show current=null,next=null;
   for(Epg.Show s:a.epg.row(a.pos)){
@@ -75,10 +82,10 @@ final class PlaybackBar extends View {
   boolean error=status.contains("失败")||status.equals("播放结束");
   if(a.replaying!=null){current=a.replaying;next=null;}
   String title=error?"左键重试 · 确定选台":current==null?(a.epg.loading?"正在获取节目表":"暂无节目单"):current.title;
-  text(c,title,x,next!=null&&!error?30:41,width,19,white,true);
+  text(c,title,x,next!=null&&!error?26:39,width,19,white,true);
   if(next!=null&&!error){
-   text(c,"下档  "+a.epg.clock.format(new Date(next.start)),x,52,89,14,aqua,true);
-   text(c,next.title,x+91,52,width-91,15,soft,false);
+   text(c,"下档  "+a.epg.clock.format(new Date(next.start)),x,54,89,14,aqua,true);
+   text(c,next.title,x+91,54,width-91,15,soft,false);
   }
   setContentDescription(name+" "+(live?(a.replaying==null?"直播":"回看"):status)+" "+title+(next==null?"":" 下档 "+next.title));
   c.restore();if(!live)postInvalidateDelayed(15000);

@@ -54,22 +54,29 @@ public final class GridService extends Service {
  private final class Job implements Runnable {
   final Messenger client;
   final int id,width;
-  final boolean low,fast;
+  final boolean low,fast,directUhd;
   final String url;
   final ByteBuffer flag=ByteBuffer.allocateDirect(1);
   volatile boolean cancelled;
   Job(Message m){
    client=m.replyTo;id=m.arg1;width=m.arg2;
-   Bundle b=m.getData();url=b.getString("url");low=b.getBoolean("low");fast=b.getBoolean("fast");
+   Bundle b=m.getData();url=b.getString("url");low=b.getBoolean("low");directUhd=b.getBoolean("directUhd");fast=b.getBoolean("fast");
   }
   void cancel(){cancelled=true;flag.put(0,(byte)1);pool.remove(this);}
+  boolean hasHeadroom(){
+   android.app.ActivityManager.MemoryInfo info=new android.app.ActivityManager.MemoryInfo();
+   getSystemService(android.app.ActivityManager.class).getMemoryInfo(info);
+   return !info.lowMemory&&info.availMem-info.threshold>=96L*1024*1024;
+  }
   public void run(){
    if(cancelled)return;
    Bitmap image=null;
    int status=-1;
    try{
+    // Only relax the pixel ceiling, never the single decoder slot on TV.
+    if(low&&directUhd&&!hasHeadroom()){ui.post(()->complete(null,-9));return;}
     image=Bitmap.createBitmap(width,width*9/16,Bitmap.Config.RGB_565);
-    status=grab(url,ca,image,flag,low?1:2,low,fast?3100:4200,fast);
+    status=grab(url,ca,image,flag,low?1:2,low&&!directUhd,fast?3100:4200,fast);
     if(status==1&&Guide.damaged(image))status=-12;
    }catch(RuntimeException|LinkageError|OutOfMemoryError ignored){status=-1;}
    final Bitmap b=image;final int code=status;

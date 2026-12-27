@@ -9,8 +9,8 @@ android {
   if(project.hasProperty("arm32Only")){ ndk { abiFilters "armeabi-v7a" } }
   minSdk 23
   targetSdk 35
-  versionCode 28
-  versionName '2.7.2'
+  versionCode 29
+  versionName '2.7.3'
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
 }

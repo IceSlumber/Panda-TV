@@ -262,6 +262,14 @@ public class Main extends Activity {
    if(!req.optString("channelKey").equals(channelKey))return new org.json.JSONObject().put("error","频道已切换，请重新选择");
    setLocal(Integer.parseInt(v));
   }
+  if(op.equals("liveCache")){
+   if(!v.matches("[0123]"))return new org.json.JSONObject().put("error","无效的缓存档位");
+   setCacheMode(Integer.parseInt(v));
+  }
+  if(op.equals("reverseTune")){
+   if(!v.equals("1")&&!v.equals("0"))return new org.json.JSONObject().put("error","换台方向无效");
+   setReverseTune(v.equals("1"));
+  }
   if(op.equals("aspect"))setAspect(Integer.parseInt(v));
   if(op.equals("mode"))setMode(Integer.parseInt(v));
   if(op.equals("load")||op.equals("direct")||op.equals("refresh")){
@@ -276,7 +284,7 @@ public class Main extends Activity {
   }
   // Read-only history/refresh work should not close a settings dialog
   // that another viewer is navigating on the TV.
-  if(!op.equals("status")&&!op.equals("guideHistory")&&!op.equals("epg")&&settingsDialog!=null)settingsDialog.dismiss();
+  if(!op.equals("status")&&!op.equals("guideHistory")&&!op.equals("epg")&&!op.equals("reverseTune")&&settingsDialog!=null)settingsDialog.dismiss();
   if(namesFor!=channels){
    namesFor=channels;names=new org.json.JSONArray();
    for(Channel c:channels)names.put(c.name);
@@ -292,7 +300,7 @@ public class Main extends Activity {
   boolean delta=op.equals("status")&&remote!=null&&remote.instance.equals(req.optString("instance"))&&req.optLong("listVersion",-1)==listVersion;
   org.json.JSONObject result=new org.json.JSONObject().put("listVersion",listVersion);
   if(!delta)result.put("epg",pairs).put("channels",names);
-  return result.put("guide",config).put("replayAt",replaying==null?0:replaying.start).put("stage",stage).put("replayTitle",replaying==null?"":replaying.title).put("sources",sources.list(false)).put("activeId",current==null?"":current.id).put("loading",busy||pendingSource!=null).put("epgStatus",epg.summary).put("pos",pos).put("audio",audioInfo()).put("mode",mode()).put("aspect",aspect()).put("localAspect",localAspect()).put("channelKey",channelKey).put("message",busy?"正在载入…":message).put("source",sources.label());
+  return result.put("guide",config).put("replayAt",replaying==null?0:replaying.start).put("stage",stage).put("replayTitle",replaying==null?"":replaying.title).put("sources",sources.list(false)).put("activeId",current==null?"":current.id).put("loading",busy||pendingSource!=null).put("epgStatus",epg.summary).put("pos",pos).put("audio",audioInfo()).put("mode",mode()).put("liveCache",cacheMode()).put("cacheBase",cacheMiB(0)).put("cachePlus",cacheMiB(1)).put("cacheMax",cacheMiB(2)).put("reverseTune",reverseTune()).put("aspect",aspect()).put("localAspect",localAspect()).put("channelKey",channelKey).put("message",busy?"正在载入…":message).put("source",sources.label());
  }
 
  void home(){
@@ -339,7 +347,7 @@ public class Main extends Activity {
    float threshold=Math.max(dp(42),root.getHeight()*.10f);
    if(action==MotionEvent.ACTION_UP&&!ignoreSwipe&&panel.getVisibility()==View.GONE
      &&channels.size()>1&&Math.abs(dy)>=threshold&&Math.abs(dy)>Math.abs(dx)*1.35f){
-    play((pos+channels.size()+(dy<0?1:-1))%channels.size());
+    stepChannel(dy<0?1:-1);
    }
   }
   return true;
@@ -419,6 +427,28 @@ public class Main extends Activity {
   String url=channels.get(i).replay(show.start,show.end);if(url==null)return false;
   tune(i,url,show);return true;
  }
+ int cacheMode(){return Math.max(0,Math.min(3,prefs.getInt("liveCache",0)));}
+ int cacheMiB(int mode){
+  if(mode==2&&guide.small&&!guide.tiny&&!guide.wideCache)return 48;
+  return new BufferPolicy(guide.small,guide.low,guide.tiny,guide.roomForUhd).presetMiB(mode);
+ }
+ void setCacheMode(int mode){
+  if(mode<0||mode>3)throw new IllegalArgumentException();
+  if(mode==cacheMode())return;
+  prefs.edit().putInt("liveCache",mode).apply();
+  if(active&&player!=null&&replaying==null&&pos>=0&&pos<channels.size())play(pos);
+ }
+ boolean reverseTune(){return prefs.getBoolean("reverseTune",false);}
+ void setReverseTune(boolean enabled){
+  prefs.edit().putBoolean("reverseTune",enabled).apply();
+  if(reverseButton!=null)reverseButton.setText(reverseLabel());
+ }
+ TextView reverseButton;
+ String reverseLabel(){return "换台反转  ·  "+(reverseTune()?"开":"关");}
+ void stepChannel(int step){
+  int count=channels.size();
+  if(count>0)play((pos+count+(reverseTune()?-step:step))%count);
+ }
  void play(int i){tune(i,channels.get(i).url,null);}
  void tune(int i,String url,Epg.Show show){
   replaying=show;
@@ -435,16 +465,35 @@ public class Main extends Activity {
   if(guide!=null&&level>=10)guide.trim();
   if(player!=null&&level>=10)player.guard.trim();
  }
- protected void onDestroy(){guide.destroy();epg.destroy();networkCheck.shutdownNow();worker.shutdownNow();super.onDestroy();}
+ boolean quitting;
+ void exitApp(){
+  if(quitting)return;
+  quitting=true;
+  finishAndRemoveTask();
+ }
+ protected void onDestroy(){
+  guide.destroy();epg.destroy();networkCheck.shutdownNow();worker.shutdownNow();super.onDestroy();
+  if(quitting){
+   // onStop has saved the channel, stopped playback and unbound services.
+   // Explicit exit also releases native libraries retained by cached processes.
+   String name=getPackageName();
+   List<ActivityManager.RunningAppProcessInfo> processes=getSystemService(ActivityManager.class).getRunningAppProcesses();
+   if(processes!=null)for(ActivityManager.RunningAppProcessInfo p:processes){
+    if(p.uid==android.os.Process.myUid()&&(p.processName.equals(name+":grid")||p.processName.equals(name+":data")))
+     android.os.Process.killProcess(p.pid);
+   }
+   android.os.Process.killProcess(android.os.Process.myPid());
+  }
+ }
  public void onBackPressed(){
-  if(guide.visible)guide.close();else if(replaying!=null)play(pos);else finish();
+  if(guide.visible)guide.close();else if(replaying!=null)play(pos);else new Sheets(this).confirmExit();
  }
  public boolean onKeyDown(int k,KeyEvent e){
   if(guide.visible&&guide.key(k,e))return true;
   if(!channels.isEmpty()&&panel.getVisibility()!=0){
    switch(k){
     case 19:case 20:case 166:case 167:
-     if(e.getRepeatCount()==0)play((pos+channels.size()+((k==19||k==167)?-1:1))%channels.size());return true;
+     if(e.getRepeatCount()==0)stepChannel((k==19||k==167)?-1:1);return true;
     case 21:if(e.getRepeatCount()==0)play(pos);return true;
     case 130:if(player!=null&&player.isPlaying())show("",true);return true;
     case KeyEvent.KEYCODE_TV_ZOOM_MODE:case 22:if(e.getRepeatCount()==0)localMenu();return true;

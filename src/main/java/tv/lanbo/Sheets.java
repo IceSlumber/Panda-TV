@@ -60,7 +60,7 @@ final class Sheets {
   Window window=dialog.getWindow();window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
   window.getDecorView().setSystemUiVisibility(5894);
   if(edit)window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
-  dialog.setOnDismissListener(d->{if(a.settingsDialog==dialog){a.settingsDialog=null;a.lanAddress=null;a.qr=null;}a.full();});
+  dialog.setOnDismissListener(d->{if(a.settingsDialog==dialog){a.settingsDialog=null;a.reverseButton=null;a.lanAddress=null;a.qr=null;}a.full();});
   dialog.show();window.setLayout(-1,-1);
  }
  void title(LinearLayout box,String name){
@@ -83,11 +83,25 @@ final class Sheets {
    tab.setOnFocusChangeListener((v,f)->{if(f&&selected!=k)page(k);styleTab(tab,k,f);});
    tab.setTextSize(15);space(tabs,tab,j==0?5:6);
   }
+  TextView reverse=btn(a.reverseLabel(),()->a.setReverseTune(!a.reverseTune()));
+  reverse.setTextSize(14);space(tabs,reverse,6);
+  TextView quit=btn("彻底退出",()->new Sheets(a).confirmExit());
+  quit.setTextSize(15);space(tabs,quit,6);
   page(0);
   dialog.setOnKeyListener((d,key,e)->navigate(key,e));
-  show(700,336,false);
+  show(700,336,false);a.reverseButton=reverse;
   tabs.getChildAt(1).requestFocus();
   if(local&&actions().length==14)actions()[8+a.localAspect()].requestFocus();
+ }
+ void confirmExit(){
+  pad();
+  a.add(root,label("彻底退出蓝波直播？",20,true),36,0);
+  a.add(root,label("将停止播放、预览和局域网管理，保留订阅和设置。",14,false),47,4);
+  LinearLayout buttons=layout(true);a.add(root,buttons,42,10);
+  TextView cancel=btn("取消",dialog::dismiss);
+  slot(buttons,cancel,0);
+  slot(buttons,btn("彻底退出",a::exitApp),8);
+  show(460,184,false);cancel.requestFocus();
  }
  View[] actions(){
   View close=((LinearLayout)body.getChildAt(0)).getChildAt(1);
@@ -101,7 +115,7 @@ final class Sheets {
    }
    return all;
   }
-  if(selected==1)return new View[]{close,body.getChildAt(2),body.getChildAt(3),body.getChildAt(4),body.getChildAt(5)};
+  if(selected==1)return new View[]{close,body.getChildAt(2),body.getChildAt(3),body.getChildAt(4),body.getChildAt(5),body.getChildAt(6)};
   if(selected==2){
    LinearLayout row=(LinearLayout)body.getChildAt(2);
    return new View[]{close,row.getChildAt(0),row.getChildAt(1),row.getChildAt(2),body.getChildAt(5)};
@@ -119,6 +133,14 @@ final class Sheets {
   View f=dialog.getCurrentFocus();View[] v=actions();
   int i=java.util.Arrays.asList(v).indexOf(f);
   if(i<0){
+   int tab=tabs.indexOfChild(f);
+   if(tab>=5){
+    if(key==19)tabs.getChildAt(tab-1).requestFocus();
+    else if(key==20&&tab+1<tabs.getChildCount())tabs.getChildAt(tab+1).requestFocus();
+    else if(key==22)enterBody();
+    return true;
+   }
+   if(key==20&&selected==3){tabs.getChildAt(5).requestFocus();return true;}
    if(key==22)enterBody();
    else {
     int next=Math.max(0,Math.min(3,selected+(key==20?1:key==19?-1:0)));
@@ -182,6 +204,7 @@ final class Sheets {
    String[] names={"软件解码","兼容硬解 · 复制模式","自动硬解 · 优先"};
    for(int j=2;j>=0;j--){int m=j;boolean chosen=a.mode()==j;
     space(body,button(a,names[j]+(chosen?"   ✓":""),chosen,()->{dialog.dismiss();a.setMode(m);}),7);}
+   space(body,btn("直播缓存   ·   "+new String[]{"标准 · 4 路","加大 · 6 路","最大 · 8 路","关闭"}[a.cacheMode()]+"    ›",()->new Sheets(a).liveCache()),6);
    space(body,btn("性能与网络   ·   播放诊断",()->new Sheets(a).performance()),6);
   }else if(k==2){
    TextView source=label(a.sources.label()+"   ·   "+a.channels.size()+" 个频道",14,false);
@@ -236,6 +259,32 @@ final class Sheets {
    focus.onFocusChange(b,false);b.setOnFocusChangeListener(focus);
    rail.addView(b,new LinearLayout.LayoutParams(0,-1,i==1||i<0?1.5f:1f));
   }
+ }
+ void liveCache(){
+  pad();title(root,"直播缓存");
+  TextView hint=label("更改后重载直播。并发为上限，实际余量受源站、网络和内存影响。",13,false);
+  a.add(root,hint,38,2);
+  TextView focus=null;
+  for(int i=0;i<4;i++){
+   int mode=i;
+   String line=i==3?"关闭缓存   ·   仅保留播放必需缓冲":
+     new String[]{"标准","加大","最大"}[i]+"   ·   "+BufferPolicy.lanes(i)+" 路   ·   目标 "+BufferPolicy.reserve(i)+" 秒   ·   "+a.cacheMiB(i)+" MiB";
+   boolean chosen=i==a.cacheMode();
+   TextView item=button(a,line+(chosen?"    ✓":""),chosen,()->{
+    a.setCacheMode(mode);dialog.dismiss();a.toast("已应用直播缓存设置");
+   });
+   if(chosen)focus=item;
+   space(root,item,6);
+  }
+  TextView status=label("",13,false);a.add(root,status,32,6);
+  show(550,350,false);focus.requestFocus();
+  status.post(new Runnable(){public void run(){
+   if(!dialog.isShowing())return;
+   StreamGuard g=a.player==null?null:a.player.guard;
+   status.setText(g==null||a.replaying!=null?"仅用于直播，内存紧张时自动降低上限":
+       "当前可播 "+g.fmt(g.buffer," 秒")+"    ·    当前上限 "+g.limit+" MiB    ·    仅用内存");
+   status.postDelayed(this,1500);
+  }});
  }
  void performance(){
   pad();title(root,"性能与网络");

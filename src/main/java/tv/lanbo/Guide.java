@@ -64,14 +64,8 @@ final class Guide {
   if(image.getConfig()!=Bitmap.Config.RGB_565)try{small=image.copy(Bitmap.Config.RGB_565,false);}catch(OutOfMemoryError oom){trim();}
   if(small!=null){image.recycle();image=small;}
   Frame frame=new Frame(image);
-  // A UHD tile without an HD substitute can still reuse a PixelCopy
-  // from this exact stream. Never put unrelated channels under the empty key.
-  boolean share=t.index!=a.pos||t.cacheKey.equals(a.channels.get(t.index).url);
-  if(share)cache.put(t.cacheKey,frame);
+  cache.put(t.cacheKey,frame);
   t.display(frame);
-  if(share){
-   for(Tile other:tiles)if(other!=null&&other!=t&&other.cacheKey.equals(t.cacheKey)&&queue.remove(other))other.display(frame);
-  }
   scheduleExpiry();
  }
  boolean captureCurrent(Tile t){
@@ -79,9 +73,14 @@ final class Guide {
   Bitmap b;
   try{b=Bitmap.createBitmap(thumbW,thumbH,Bitmap.Config.ARGB_8888);}catch(OutOfMemoryError oom){trim();return false;}
   try{
+   long tune=a.switched;
    PixelCopy.request(a.surface,b,code->{
-    if(!visible||tiles[t.slot]!=t){b.recycle();return;}
-    if(code==PixelCopy.SUCCESS&&!damaged(b)){queue.remove(t);remember(t,b);}
+    if(!visible||tiles[t.slot]!=t||tune!=a.switched||t.index!=a.pos||a.replaying!=null||a.player==null||
+       !a.channels.get(t.index).url.equals(a.player.currentUrl)){b.recycle();return;}
+    if(code==PixelCopy.SUCCESS&&!damaged(b)){
+     android.util.Log.i("LanboGrid","page="+(page+1)+" index="+(t.index+1)+" result=1 surface=true");
+     queue.remove(t);remember(t,b);
+    }
     else {b.recycle();if(!t.displayed){queue.addLast(t);handler.post(this::pump);}}
    },new Handler(Looper.getMainLooper()));
    return true;
@@ -91,7 +90,7 @@ final class Guide {
  int page,count,cursor; TextView pageLabel;
  volatile boolean visible;
  boolean congested;
- final boolean low,small,tiny,roomForUhd;
+ final boolean low,small,tiny,roomForUhd,wideCache;
 
  final int connections;
 
@@ -105,6 +104,7 @@ final class Guide {
   tiny=am.isLowRamDevice()||am.getMemoryClass()<=64||ram.totalMem<=1100L*1024*1024;
   small=tiny||!android.os.Process.is64Bit()||am.isLowRamDevice()||am.getMemoryClass()<=128;
   low=small||television||Runtime.getRuntime().availableProcessors()<=4;
+  wideCache=!tiny&&!ram.lowMemory&&ram.totalMem>=1536L*1024*1024&&ram.availMem-ram.threshold>=128L*1024*1024;
   roomForUhd=!low&&!ram.lowMemory&&ram.totalMem>=4096L*1024*1024&&ram.availMem-ram.threshold>=512L*1024*1024;
   thumbW=tiny?224:small?256:low?320:384;thumbH=thumbW*9/16;
   cache=new LruCache<>(low?9:18);
@@ -130,7 +130,13 @@ final class Guide {
   TextView v=Sheets.button(a,title,false,run);v.setTextSize(13);int pad=dp(a.root.getWidth()<dp(650)?7:10);v.setPadding(pad,0,pad,0);
   return v;
  }
+ boolean uhdHeadroom;
  void open(int index){
+  if(low&&!tiny&&television){
+   android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();
+   a.getSystemService(android.app.ActivityManager.class).getMemoryInfo(mem);
+   uhdHeadroom=!mem.lowMemory&&mem.availMem-mem.threshold>=160L*1024*1024;
+  }
   cancel();monitor(true);opened=SystemClock.elapsedRealtime();ready=0;visible=true;page=index/9;cursor=index%9;count=Math.min(9,a.channels.size()-page*9);
   LinearLayout p=a.panel;p.removeAllViews();p.bringToFront();p.setVisibility(0);
   p.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));p.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -176,9 +182,7 @@ final class Guide {
     long age=f==null?Long.MAX_VALUE:SystemClock.elapsedRealtime()-f.time;
     if(age<TTL)t.display(f);else if(f!=null)cache.remove(t.cacheKey);
     if(captureCurrent(t)||t.displayed)continue;
-    // Start any full-resolution UHD preview in the first wave.
-    Playlist.Channel c=a.channels.get(t.index);
-    if(i==cursor||t.url.equals(c.url)&&c.name.toUpperCase(Locale.ROOT).endsWith("4K"))queue.addFirst(t);
+    if(i==cursor)queue.addFirst(t);
     else queue.add(t);
    }
   }
@@ -207,13 +211,12 @@ final class Guide {
   }
   return false;
  }
- // Only resolve a substitute for a visible UHD tile. Playback always uses the original index.
- String previewUrl(Playlist.Channel c){
+ static boolean uhd(Playlist.Channel c){
   String name=c.name.toUpperCase(Locale.ROOT).replace(" ","");
-  if(!name.endsWith("4K")&&!name.endsWith("8K"))return c.url;
-  int hd=Playlist.hdIndex(a.channels,c);
-  if(hd>=0)return a.channels.get(hd).url;
-  return low?"":c.url;
+  return name.contains("4K")||name.contains("8K")||name.contains("超高清")||name.contains("UHD");
+ }
+ static String keyFor(Playlist.Channel c,int index){
+  return index+"\n"+c.group+"\n"+c.name+"\n"+c.url;
  }
  class Tile extends FrameLayout{
   boolean fallback,displayed,ring;
@@ -221,10 +224,11 @@ final class Guide {
   long stamp;
   final int slot,index;
   final String url,cacheKey;
+  final boolean directUhd;
   final ImageView image;
   final TextView state,program;
   Tile(int i){
-   super(a);slot=i;index=page*9+i;Playlist.Channel c=a.channels.get(index);url=previewUrl(c);cacheKey=url.isEmpty()?c.url:url;
+   super(a);slot=i;index=page*9+i;Playlist.Channel c=a.channels.get(index);url=c.url;directUhd=uhd(c);cacheKey=keyFor(c,index);
    setFocusable(true);setFocusableInTouchMode(true);setClickable(true);setClipToOutline(true);
    setBackground(a.bg(0xff183149));setPadding(0,0,0,0);
    setOutlineProvider(new ViewOutlineProvider(){
@@ -242,11 +246,6 @@ final class Guide {
    program.setPadding(dp(11),0,dp(8),dp(6));
    addView(program,new FrameLayout.LayoutParams(-1,dp(23),Gravity.BOTTOM));
    setOnLongClickListener(v->{a.epg.dialog(index);return true;});
-   if(index!=a.pos&&!url.isEmpty()&&!url.equals(c.url)){
-    TextView hint=a.label("  同台高清预览  ",10,Color.WHITE);hint.setBackground(a.bg(0xb008192d));
-    FrameLayout.LayoutParams badge=new FrameLayout.LayoutParams(-2,dp(18),Gravity.TOP|Gravity.END);
-    badge.setMargins(0,dp(5),dp(5),0);addView(hint,badge);
-   }
    if(index==a.pos){
     TextView on=a.label("  正在播放  ",10,a.navy);on.setBackground(a.bg(a.mint));
     FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,dp(18),Gravity.TOP|Gravity.END);lp.setMargins(0,dp(5),dp(5),0);addView(on,lp);
@@ -289,8 +288,20 @@ final class Guide {
   if(!visible||queue.isEmpty())return;
   // Start immediately. Only limit new work under actual pressure,
   // never abort a running shot to wait for the playback cache.
-  int allowed=connections;
-  if(a.player!=null&&a.player.guard.policy.protect)allowed=Math.min(allowed,1);
+  int allowed=Math.min(3,connections);
+  // Extra TV network slots only apply to UHD pages with spare memory.
+  int uhdLimit=tiny?1:2;
+  if(low&&!tiny&&television){
+   boolean heavy=false;
+   for(Tile tile:queue)if(tile.directUhd){heavy=true;break;}
+   if(heavy&&uhdHeadroom&&!congested)uhdLimit=3;
+   else if(small)allowed=Math.min(allowed,3);
+  }
+  boolean spare=a.player!=null&&a.player.isPlaying()&&a.player.guard.buffer>8
+      &&!a.player.buffering&&!a.player.guard.waiting&&!congested
+      &&SystemClock.elapsedRealtime()>=a.player.guard.policy.trimUntil;
+  if(spare){allowed=4;uhdLimit=4;}
+  else if(a.player!=null&&a.player.guard.policy.protect)allowed=Math.min(allowed,1);
   else if(a.player!=null&&a.player.guard.policy.filling)allowed=Math.min(allowed,low?1:3);
   if(congested||a.player!=null&&(a.player.buffering||a.player.guard.waiting||
       SystemClock.elapsedRealtime()<a.player.guard.policy.trimUntil))allowed=Math.min(allowed,2);
@@ -302,12 +313,12 @@ final class Guide {
   while(visible&&active.size()<allowed&&!queue.isEmpty()&&remaining-- > 0){
    Tile tile=queue.remove();
    if(tiles[tile.slot]!=tile||tile.index/9!=page)continue;
-   if(tile.url.isEmpty()){tile.state.setText("超高清 · 可选台");continue;}
-   boolean fetching=false;
-   for(Shot running:active)if(running.t.url.equals(tile.url)){fetching=true;break;}
-   if(fetching){queue.addLast(tile);continue;}
-   Frame shared=cache.get(tile.url);
-   if(!tile.fallback&&shared!=null&&shared.time>=opened){tile.display(shared);continue;}
+   if(low&&tile.directUhd){
+    // Overlap network setup while native decoding stays single-slot.
+    int fetching=0;
+    for(Shot running:active)if(running.t.directUhd)fetching++;
+    if(fetching>=uhdLimit){queue.addLast(tile);continue;}
+   }
    Shot s=new Shot(tile);active.add(s);
    try{s.start();}catch(RuntimeException ex){handler.post(()->s.finish(null,-11));break;}
   }
@@ -381,7 +392,7 @@ final class Guide {
   };
   binding=link;
   try{
-   Intent intent=new Intent(a,GridService.class).putExtra("connections",connections);
+   Intent intent=new Intent(a,GridService.class).putExtra("connections",4);
    if(a.bindService(intent,link,Context.BIND_AUTO_CREATE|Context.BIND_NOT_FOREGROUND))return;
   }catch(RuntimeException ignored){}
   ipc.post(()->lost(link));
@@ -403,7 +414,7 @@ final class Guide {
    if(done||sent)return;
    Message m=Message.obtain(null,GridService.START,id,thumbW);
    m.replyTo=client;
-   Bundle b=m.getData();b.putString("url",t.url);b.putBoolean("low",low);b.putBoolean("fast",fast);
+   Bundle b=m.getData();b.putString("url",t.url);b.putBoolean("low",low);b.putBoolean("directUhd",t.directUhd);b.putBoolean("fast",fast);
    try{worker.send(m);sent=true;}
    catch(RemoteException|RuntimeException ex){handler.post(()->finish(null,-20));}
   }
@@ -421,10 +432,11 @@ final class Guide {
    if(done||!visible||tiles[t.slot]!=t){if(b!=null)b.recycle();return;}
    stop();
    android.util.Log.i("LanboGrid","page="+pageNumber+" index="+(t.index+1)+" result="+code+" ms="+(SystemClock.elapsedRealtime()-started)+" retry="+!fast);
+   if(low&&t.directUhd&&(code!=1||SystemClock.elapsedRealtime()-started>1800))uhdHeadroom=false;
    if(b!=null)remember(t,b);
    else if(!t.fallback&&(code==-7||code==-3||code==-2||code<=-12)){
     t.fallback=true;t.state.setText("重新取帧…");queue.addLast(t);
-   }else t.state.setText("暂无预览 · 可选台");
+   }else t.state.setText(code==-9?"内存不足 · 可选台":"暂无预览 · 可选台");
    handler.post(resumePump);
   }
  }

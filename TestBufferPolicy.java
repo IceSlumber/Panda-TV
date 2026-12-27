@@ -160,6 +160,27 @@ public class TestBufferPolicy {
   Playlist.markDuplicates(list);
   assert list.get(3).duplicate&&list.get(5).duplicate&&!list.get(4).duplicate;
   checkUhdReserve();
+  for(int tier=0;tier<4;tier++){
+   BufferPolicy p=new BufferPolicy(tier<2,tier<3,tier==0,true);
+   p.reset(0);p.observe(3840,2160,32000000);
+   assert p.budget(10,0,p.limit(10))>=p.limit(10);
+   for(int mode=0;mode<4;mode++){
+    assert BufferPolicy.lanes(mode)==new int[]{4,6,8,0}[mode];
+    assert p.windowSeconds(10,mode,4)==new int[]{10,15,20,0}[mode];
+   }
+   assert p.budget(10,2,p.limit(10))==new int[]{12,80,80,128}[tier];
+   assert p.resumeThreshold(10,2,"0.65").equals("0.65");
+   assert !p.deepRefill(10,500,.5,.5,false);
+   assert !p.deepRefill(10,3000,20,.9,true);
+   assert !p.deepRefill(10,3000,7,1.4,false);
+   assert p.deepRefill(10,3000,7,1.0,false)==(tier>0);
+   p.stress(12);
+   if(tier>0)assert p.resumeThreshold(14,2,"1.4").equals("3.0");
+   p.trim(100);
+   assert !p.deepRefill(101,3000,7,.9,true);
+   assert p.budget(101,2,48)<=8&&p.windowSeconds(101,2,4)==4;
+   assert p.budget(60101,2,8)==p.presetMiB(2);
+  }
   assert BufferPolicy.earlyDry(12000,.021)&&BufferPolicy.earlyDry(2900,0);
   BufferPolicy margin=new BufferPolicy(false,false,false,true);
   assert !margin.reserve(1.3,1.1,.92,false);

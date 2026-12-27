@@ -92,7 +92,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
  }
  public void surfaceDestroyed(SurfaceHolder h){
   if(!attached)return;
-  guard.cancel();generation++;
+  stopPipe();guard.cancel();generation++;
   // Stop the stream before Android invalidates the hardware decoder's target.
   if(!closed&&pending==null&&!a.channels.isEmpty())pending=currentUrl!=null?currentUrl:a.channels.get(a.pos).url;
   m.command(new String[]{"stop"});
@@ -108,7 +108,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
  }
  void startPending(){
   if(!attached||pending==null)return;
-  ready=false;buffering=true;
+  stopPipe();ready=false;buffering=true;
   if(lastMode!=a.mode()){
    lastMode=a.mode();
    m.setPropertyString("hwdec",new String[]{"no","mediacodec-copy","mediacodec,mediacodec-copy"}[lastMode]);
@@ -138,17 +138,43 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   }
   boolean useBound=BufferPolicy.boundedHttp(pending,guard.policy.heavy&&a.replaying==null&&guard.enabled(),
      compatibility||guard.reconnects>0&&guard.frameMs==0);
+  boolean range=BufferPolicy.boundedHttp(pending,a.replaying==null,compatibility)
+      &&!a.guide.tiny&&BufferPolicy.lanes(a.cacheMode())>0&&guard.reconnects==0
+      &&SystemClock.elapsedRealtime()>=guard.policy.trimUntil
+      &&pending.toLowerCase(java.util.Locale.ROOT).split("[?#]",2)[0].endsWith(".m3u8");
+  useBound|=range;
   if(useBound!=bounded){
    // Route nested HLS requests through FFmpeg for its per-read timeout.
    // Restore the original backend on ordinary tunes, replay and fallback.
    if(useBound)defaultCurl=m.getPropertyString("curl-enabled");
    if(defaultCurl!=null)m.setPropertyString("curl-enabled",useBound?"no":defaultCurl);
-   m.setPropertyString("demuxer-lavf-o",useBound?BufferPolicy.SEGMENT_OPTIONS:"");
+
    bounded=useBound;
   }
+  m.setPropertyString("demuxer-lavf-o",useBound?BufferPolicy.SEGMENT_OPTIONS:"");
   generation++;guard.started();awaitingStart=true;
   counted=false;loadedAt=openedMs=decodeMs=0;
-  m.command(new String[]{"loadfile",pending,"replace"});pending=null;play();
+  String url=pending;pending=null;
+  if(!range){startUrl(url);return;}
+  int token=generation;
+  LivePipe session=new LivePipe(url,BufferPolicy.lanes(a.cacheMode()));
+  pipe=session;
+  Runnable fallback=()->{
+   if(!closed&&token==generation&&pipe==session){stopPipe();startUrl(url);}
+  };
+  ui.postDelayed(fallback,2200);
+  session.start(local->ui.post(()->{
+   if(closed||generation!=token||pipe!=session)return;
+   ui.removeCallbacks(fallback);
+   if(local==null){fallback.run();return;}
+   m.setPropertyString("demuxer-lavf-o",BufferPolicy.SEGMENT_OPTIONS.replace("http_multiple=1","http_multiple=0"));
+   startUrl(local);
+  }));
+ }
+ LivePipe pipe;
+ void stopPipe(){if(pipe!=null){pipe.close();pipe=null;}}
+ void startUrl(String url){
+  m.command(new String[]{"loadfile",url,"replace"});play();
  }
  boolean awaitingStart;
  public void denied(){guard.authError=true;}
@@ -251,7 +277,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
  }
  void release(){
   if(closed)return;
-  owner=null;closed=true;MPVLib.listener=null;ui.removeCallbacksAndMessages(null);audio.abandonAudioFocus(focus);
+  stopPipe();owner=null;closed=true;MPVLib.listener=null;ui.removeCallbacksAndMessages(null);audio.abandonAudioFocus(focus);
   a.surface.getHolder().removeCallback(this);
   surfaceDestroyed(a.surface.getHolder());m.destroy();
  }

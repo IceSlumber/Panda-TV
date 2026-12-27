@@ -60,6 +60,7 @@ nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
 #events button.chosen{background:#143a40;color:var(--green)}
 #diagnose h3{overflow-wrap:anywhere}#diagnose small{display:block}
 @media(max-width:480px){nav{gap:2px 6px}nav button{font-size:13px;padding:10px 0}}
+#liveCache{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}#liveCache button{padding:9px 2px}
 </style>
 <header><div class="brand"><svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#184965"/><path d="M9 8L27 20 9 32Z" fill="#549aff"/><path d="M17 8L35 20 17 32Z" fill="#60eed1"/></svg>蓝波直播<small>局域网遥控器</small></div><div class="tag" id="link">正在连接</div></header>
 <div id="msg" role="status"></div><div id="toast" role="status" hidden></div>
@@ -85,6 +86,10 @@ nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
 </div><div id="picture"><h3>全局画面比例</h3><div class="rail" id="ratios"></div><small>适用于所有跟随全局设置的频道</small><hr>
 <div class="head"><h3 id="channelTitle">当前频道比例</h3><button class="plain" id="follow" onclick="changeLocal(-1)">跟随全局</button></div>
 <div class="rail" id="local"></div><small id="localHint"></small><hr>
+<h3>直播缓存</h3><div class="rail" id="liveCache"><button onclick="send('liveCache','0')">4 路</button><button onclick="send('liveCache','1')">6 路</button><button onclick="send('liveCache','2')">8 路</button><button onclick="send('liveCache','3')">关闭</button></div>
+<small id="cacheHint"></small><hr>
+<div class="head"><h3>换台反转</h3><button id="reverseTune" aria-pressed="false" onclick="send('reverseTune',state?.reverseTune?'0':'1')">关</button></div>
+<small>反转遥控器上下键、频道加减键和手机上下滑动。网页上一台、下一台仍按列表顺序。</small><hr>
 <h3>mpv 解码</h3><div class="row"><select id="mode" aria-label="mpv 解码"><option value="2">自动硬解优先</option><option value="1">兼容硬解</option><option value="0">软件解码</option></select><button onclick="send('mode',$('mode').value)">应用并重播</button></div><p id="detail"></p></div>
 <div id="sources" hidden>
 <div class="head"><h2>我的节目源</h2><button class="plain" onclick="edit()">＋ 添加节目源</button></div>
@@ -336,7 +341,7 @@ async function send(op='status',value='',extra={}){
    const fresh=await request('{"op":"status"}',false);
    if(current!==seq)return;
    // Only repeat absolute settings after an explicit rejection, never a relative action.
-   if(['aspect','mode','guideSave'].includes(op)&&fresh.instance){
+   if(['aspect','mode','guideSave','reverseTune','liveCache'].includes(op)&&fresh.instance){
     payload.instance=fresh.instance;
     s=await request(JSON.stringify(payload),true)
    }else{queue.length=0;toast(s.error);op='status';s=fresh}
@@ -376,6 +381,11 @@ async function send(op='status',value='',extra={}){
   let pair=s.epg[s.pos]||[];
   $('program').textContent=s.replayAt?china(s.replayAt).slice(5,16).replace('T',' ')+'　'+(s.replayTitle||s.stage.slice(5)):pair[0]||'暂无节目单';
   $('next').textContent=s.replayAt?(pair[0]?'正在直播　'+pair[0]:''):pair[1]?'下档　'+pair[1]:'';
+  [...$('liveCache').children].forEach((b,i)=>{b.classList.toggle('chosen',i===s.liveCache);b.setAttribute('aria-pressed',String(i===s.liveCache))});
+  $('cacheHint').textContent=s.liveCache===3?'已关闭预读和并行补流，仅保留播放必需缓冲。':'目标 '+[10,15,20][s.liveCache]+' 秒 · 上限 '+[s.cacheBase,s.cachePlus,s.cacheMax][s.liveCache]+' MiB。切换后重载直播，并发和余量受源站、网络和内存限制。';
+  $('reverseTune').textContent=s.reverseTune?'已开启':'已关闭';
+  $('reverseTune').classList.toggle('chosen',!!s.reverseTune);
+  $('reverseTune').setAttribute('aria-pressed',String(!!s.reverseTune));
   if(!state||state.mode!==s.mode)$('mode').value=s.mode;
   const follow=s.localAspect<0;
   $('channelTitle').textContent=(s.channels[s.pos]||'当前频道')+' · 当前频道比例';

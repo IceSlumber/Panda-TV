@@ -105,6 +105,33 @@ final class BufferPolicy {
    if(level>0&&!stuck&&buffered>=1.5&&now-lastStress>=45000){level--;lastStress=now;}
   }
  }
+ // Presets raise ceilings, not startup waits. Android memory pressure wins.
+ static int lanes(int mode){return mode>=0&&mode<3?4+mode*2:0;}
+ static int reserve(int mode){return lanes(mode)*5/2;}
+ int presetMiB(int mode){
+  if(lanes(mode)==0)return 0;
+  if(mode==0)return base==6?8:base==16?56:40;
+  boolean max=mode==2;
+  if(base==6)return max?12:10;
+  if(base==8)return max?80:48;
+  if(base==10)return max?80:48;
+  return allowExtended?(max?128:64):(max?80:48);
+ }
+ int budget(long t,int mode,int normal){
+  if(t<trimUntil)return Math.min(base,8);
+  if(mode==3)return base;
+  return Math.max(normal,presetMiB(mode));
+ }
+ int windowSeconds(long t,int mode,int normal){
+  return mode==3?0:t<trimUntil?normal:reserve(mode);
+ }
+ String resumeThreshold(long t,int mode,String normal){
+  if(t<trimUntil||mode==0||stalls==0||base==6)return normal;
+  // Avoid repeatedly resuming on a fraction of a high-bitrate segment.
+  double wait=mode==1?2.5:stalls==1?3.0:4.0;
+  if(rate>0)wait=Math.min(wait,.75*presetMiB(mode)*8388608.0/rate);
+  return wait>Double.parseDouble(normal)?Double.toString(Math.floor(wait*10)/10):normal;
+ }
  int limit(long now){
   if(now<trimUntil)return Math.min(base,8);
   if(!heavy)return Math.min(cap,base+level*4);
@@ -149,6 +176,13 @@ final class BufferPolicy {
       before<0||before>=1.65||current>=1.4||flow>1.25)return false;
   refillRuns++;
   return true;
+ }
+ // With adaptive buffering enabled, bank at most ten seconds of extra
+ // live delay over the tune. Return to 1x as soon as the reserve is full.
+ boolean deepRefill(long now,long age,double current,double flow,boolean active){
+  if(!heavy||base==6||now<trimUntil||age<1500||current<0||flow<0)return false;
+  if(active)return current<reserve(2);
+  return now>=refillAfter&&refillLeft>=3000&&current<reserve(2)-2&&flow<1.18;
  }
  boolean filling;
  void rendered(long now){

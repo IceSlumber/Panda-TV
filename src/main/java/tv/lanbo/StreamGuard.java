@@ -36,7 +36,8 @@ final class StreamGuard {
   network=(ConnectivityManager)a.getSystemService("connectivity");
  }
  long now(){return SystemClock.elapsedRealtime();}
- boolean enabled(){return a.prefs.getBoolean("resilient",true);}
+ boolean cacheOff;
+ boolean enabled(){return (a.replaying!=null||a.cacheMode()!=3)&&a.prefs.getBoolean("resilient",true);}
  boolean reconnect(){return a.prefs.getBoolean("reconnect",true);}
  boolean canRun(){return !p.closed&&a.active&&p.attached&&!p.paused;}
  boolean refilling;
@@ -62,6 +63,7 @@ final class StreamGuard {
   cancel();tuneAt=now();frameMs=0;retries=reconnects=0;alternative=stopped=fastRecovery=checkedStartup=false;
   earlyProtection=false;holdUntil=firstStall=recentStalls=0;policy.reset(tuneAt);
   if(a.replaying==null&&enabled()&&!BufferPolicy.archiveOrFile(url)){
+   if(a.cacheMode()==2)policy.refillLeft=200000;
    policy.heavy=heavyUrls.get(url)!=null||a.pos>=0&&a.pos<a.channels.size()&&BufferPolicy.highName(a.channels.get(a.pos).name);
    Long protect=earlyDryUntil.get(url);
    earlyProtection=protect!=null&&protect>tuneAt;
@@ -73,7 +75,7 @@ final class StreamGuard {
  void started(){
   drainedBeforePause=initialWait=policy.filling=false;policy.resetReserve();lastReserveAlert=0;lastSample=waitingSince=lastTraceIssue=0;lastPos=-1;lastDrops=0;policy.endWait();
   cancel();stopped=false;authError=false;startAt=lastMove=now();stableSince=drySince=0;position=buffer=-1;
-  // Manual tunes render immediately. Only a reconnect may prebuffer.
+  // Never gate manual tunes on filling the live reserve.
   boolean live=a.replaying==null&&p.currentUrl!=null&&!BufferPolicy.archiveOrFile(p.currentUrl);
   boolean recover=live&&enabled()&&reconnects>0;
   if(recover!=prebuffer){
@@ -111,6 +113,24 @@ final class StreamGuard {
   // starved live stream, leave a little more media before resuming.
   if(dynamic&&earlyProtection&&reconnects==0&&policy.stalls==0&&now()>=policy.trimUntil)
    wait=policy.firstRefill(true);
+  if(a.replaying==null&&p.currentUrl!=null&&!BufferPolicy.archiveOrFile(p.currentUrl)){
+   long t=now();
+   int preset=a.cacheMode();
+   if(preset!=3){
+    mb=policy.budget(t,preset,mb);
+    if(preset==2&&policy.base==8&&!a.guide.wideCache)mb=Math.min(mb,48);
+    seconds=policy.windowSeconds(t,preset,seconds);
+    if(dynamic)wait=policy.resumeThreshold(t,preset,wait);
+   }
+  }
+  boolean off=a.replaying==null&&a.cacheMode()==3;
+  if(off){seconds=0;mb=policy.base;}
+  if(off!=cacheOff){
+   cacheOff=off;
+   m.setPropertyString("cache",off?"no":"yes");
+   m.setPropertyString("cache-pause",off?"no":"yes");
+   m.setPropertyString("demuxer-readahead-secs",off?"0":a.guide.small?"2":a.guide.low?"3":"4");
+  }
   if(level==applied&&mb==limit&&high==highApplied&&seconds==ahead&&wait.equals(appliedWait))return;
   if(high&&p.currentUrl!=null)heavyUrls.put(p.currentUrl,true);
   if(limit!=mb)m.setPropertyString("demuxer-max-bytes",mb+"MiB");
@@ -124,6 +144,7 @@ final class StreamGuard {
   Log.i("LanboGuard","tier="+level+" limit="+mb+" MiB ahead="+seconds);
  }
  void trim(){
+  if(p.pipe!=null)p.pipe.parallel=1;
   policy.trim(now());holdUntil=now()+6000;apply();
  }
  void resumedBuffer(){
@@ -188,6 +209,11 @@ final class StreamGuard {
    double cur=value("time-pos");
    double previous=buffer;
    buffer=value("demuxer-cache-duration");
+   if(p.pipe!=null){
+    int target=BufferPolicy.reserve(a.cacheMode());
+    if(t<policy.trimUntil||target==0||buffer>=target)p.pipe.parallel=1;
+    else if(buffer<target-1)p.pipe.parallel=p.pipe.lanes;
+   }
    double rate=value("video-bitrate");
    if(a.replaying==null&&enabled())policy.observe(0,0,rate);
    if(policy.heavy&&p.currentUrl!=null&&p.probe==ProbePolicy.Mode.QUICK)p.probes.reject(p.currentUrl);
@@ -207,7 +233,9 @@ final class StreamGuard {
    boolean adaptive=enabled()&&a.replaying==null;
    setRefill(adaptive&&p.bounded&&!p.buffering&&frameMs>0&&reconnects==0&&
        cur>lastPos&&lastPos>=0&&drops-lastDrops<10&&skew<200&&
-       policy.refill(t,t-tuneAt-frameMs,previous,buffer,flow,refilling));
+       (a.cacheMode()==2&&p.pipe!=null?
+        policy.deepRefill(t,t-tuneAt-frameMs,buffer,flow,refilling):
+        policy.refill(t,t-tuneAt-frameMs,previous,buffer,flow,refilling)));
    if(adaptive&&!initialWait&&t-startAt>2500)
     reserveEntered=policy.reserve(previous,buffer,flow,p.buffering);
    if(!adaptive)policy.resetReserve();
