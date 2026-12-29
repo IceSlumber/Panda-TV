@@ -374,12 +374,83 @@ final class Sheets {
   }),8);
   show(560,252,false);bar.requestFocus();
  }
+ // Both columns measure their children at natural height, including large system fonts.
+ void flow(LinearLayout box,View child,int gap){
+  LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+  if(android.os.Build.VERSION.SDK_INT>=26&&child.isFocusable())child.setDefaultFocusHighlightEnabled(false);
+  params.topMargin=dp(gap);box.addView(child,params);
+ }
+ TextView reading(LinearLayout box,String value,int size,boolean accent){
+  TextView t=label(value,size,accent);
+  t.setSingleLine(false);t.setHorizontallyScrolling(false);
+  t.setIncludeFontPadding(false);t.setLineSpacing(dp(1),1);t.setTextColor(accent?a.mint:0xffd5e4ef);
+  flow(box,t,4);return t;
+ }
+ void block(LinearLayout box,String caption){
+  if(box.getChildCount()>0){
+   View rule=new View(a);rule.setBackgroundColor(0xff284455);a.add(box,rule,1,6);
+  }
+  TextView title=reading(box,caption,13,true);title.setPadding(0,dp(1),0,0);
+ }
+ void monitorLayout(String name,LinearLayout controls,LinearLayout data,int width){
+  root.setPadding(dp(16),dp(8),dp(16),dp(8));
+  LinearLayout head=layout(true);
+  TextView heading=label(name,19,true);head.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+  TextView back=btn(parent==null?"关闭":"返回",this::leave);
+  back.setSingleLine(false);back.setMinHeight(dp(34));head.addView(back,dp(70),-2);flow(root,head,0);
+  LinearLayout split=layout(true);space(root,split,8);
+  ScrollView left=new ScrollView(a),right=new ScrollView(a);
+  left.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);left.setFocusable(false);left.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+  left.addView(controls,-1,-2);left.setPadding(0,0,dp(4),0);
+  int available=Math.min(dp(884),a.root.getWidth()-dp(26))-dp(32);
+  split.addView(left,Math.min(dp(width),available*39/100),-1);
+  slot(split,right,10);
+  right.addView(data,-1,-2);right.setPadding(dp(14),dp(5),dp(14),dp(6));
+  right.setFocusable(true);right.setFocusableInTouchMode(true);
+  right.setContentDescription(name+"监控，按上下键滚动");
+  right.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);right.setVerticalScrollBarEnabled(true);right.setScrollbarFadingEnabled(false);
+  View.OnFocusChangeListener outline=(v,f)->{
+   GradientDrawable bg=a.bg(0xff081b2a);bg.setStroke(dp(1),f?a.mint:0xff254259);v.setBackground(bg);
+  };
+  right.setOnFocusChangeListener(outline);outline.onFocusChange(right,false);
+  if(android.os.Build.VERSION.SDK_INT>=26)right.setDefaultFocusHighlightEnabled(false);
+  View[] previous={controls.getChildAt(0)};
+  for(int i=0;i<controls.getChildCount();i++){
+   View choice=controls.getChildAt(i);
+   if(!choice.isFocusable())continue;
+   choice.setOnKeyListener((v,key,event)->{
+    if(event.getAction()==KeyEvent.ACTION_DOWN&&key==KeyEvent.KEYCODE_DPAD_DOWN&&
+       controls.indexOfChild(v)==controls.getChildCount()-2&&!controls.getChildAt(controls.getChildCount()-1).isFocusable()){
+     if(left.canScrollVertically(1))left.scrollBy(0,dp(48));
+     return true;
+    }
+    return false;
+   });
+  }
+  dialog.setOnKeyListener((d,key,event)->{
+   if(event.getAction()!=KeyEvent.ACTION_DOWN)return false;
+   View focus=dialog.getCurrentFocus();
+   if(key==KeyEvent.KEYCODE_DPAD_RIGHT&&left.hasFocus()){
+    previous[0]=focus;right.requestFocus();return true;
+   }
+   if(right.hasFocus()){
+    if(key==KeyEvent.KEYCODE_DPAD_LEFT){previous[0].requestFocus();return true;}
+    if(key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_DPAD_DOWN){
+     int dy=Math.max(dp(32),right.getHeight()/3);
+     if(key==KeyEvent.KEYCODE_DPAD_UP&&right.getScrollY()==0)back.requestFocus();
+     else right.scrollBy(0,key==KeyEvent.KEYCODE_DPAD_UP?-dy:dy);
+     return true;
+    }
+   }
+   if(focus==back&&(key==KeyEvent.KEYCODE_DPAD_DOWN||key==KeyEvent.KEYCODE_DPAD_LEFT)){
+    previous[0].requestFocus();return true;
+   }
+   return false;
+  });
+  TextView hint=label("→ 查看监控    ↑ ↓ 滚动    ← 返回选项"+(name.equals("直播缓存")?"      开关缓存会重载直播":""),12,false);flow(root,hint,6);
+ }
  void liveCache(){
-  pad();title(root,"直播缓存");
-  LinearLayout row=layout(true),choices=layout(false),stats=layout(false);
-  space(root,row,6);
-  row.addView(choices,Math.min(dp(190),a.root.getWidth()/3),-1);
-  slot(row,stats,12);stats.setBackground(a.bg(0x77061625));stats.setPadding(dp(12),dp(9),dp(12),dp(9));
+  LinearLayout choices=layout(false),stats=layout(false);
   TextView focus=null;
   for(int i=0;i<4;i++){
    int mode=i;
@@ -389,20 +460,25 @@ final class Sheets {
     a.setCacheMode(mode);dialog.dismiss();a.toast("已应用直播缓存设置");
    });
    if(chosen)focus=item;
-   space(choices,item,i==0?0:6);
+   item.setSingleLine(false);item.setMinHeight(dp(46));item.setPadding(dp(4),dp(6),dp(4),dp(6));
+   flow(choices,item,i==0?0:7);
   }
   int selectedMode=a.cacheMode();
-  if(selectedMode!=3)space(choices,btn("自定义秒数  ·  "+a.cacheSeconds(selectedMode)+" 秒  ›",()->
-    child(()->child(parent).liveCache()).editSeconds(selectedMode)),6);
-  TextView now=label("",17,true),rates=label("",13,false),scale=label("",12,false);
-  now.setTextColor(a.mint);
-  a.add(stats,now,28,0);a.add(stats,rates,25,0);
-  TextView lanes=label("",12,false);a.add(stats,lanes,60,0);
-  ReserveChart chart=new ReserveChart(a);space(stats,chart,5);
-  a.add(stats,scale,21,4);
-  TextView hint=label("秒数与 4/6/8 路档位可直接调整。开关缓存会重载直播。",12,false);
-  a.add(root,hint,27,4);
-  show(780,412,false);focus.requestFocus();
+  if(selectedMode!=3){
+   TextView custom=btn("自定义秒数  ·  "+a.cacheSeconds(selectedMode)+" 秒  ›",()->
+     child(()->child(parent).liveCache()).editSeconds(selectedMode));
+   custom.setSingleLine(false);custom.setMinHeight(dp(46));flow(choices,custom,7);
+  }
+
+  TextView now=reading(stats,"",17,true),rates=reading(stats,"",13,false);
+  ReserveChart chart=new ReserveChart(a);a.add(stats,chart,Math.max(70,Math.min(108,a.root.getHeight()*92/dp(480))),7);
+  TextView scale=reading(stats,"",12,false);
+  block(stats,"并行补流");
+  TextView lanes=reading(stats,"",13,false);
+  block(stats,"缓存与内存");
+  TextView reserve=reading(stats,"",13,false);
+  monitorLayout("直播缓存",choices,stats,220);
+  show(884,510,false);focus.post(focus::requestFocus);
   now.post(new Runnable(){public void run(){
    if(!dialog.isShowing())return;
    long t=android.os.SystemClock.elapsedRealtime();
@@ -413,7 +489,8 @@ final class Sheets {
    boolean fresh=live&&last!=null&&t-last.time<4000&&last.time>=g.startAt;
    int goal=live?g.ahead:0;
    now.setText(!live?"仅用于直播":"当前可播 "+(fresh?StreamGuard.precise(last.values[1]," 秒"):"—")+"    ·    "+(goal>0?"目标 "+goal+" 秒":"预读关闭"));
-   lanes.setText(live?g.parallelInfo()+"\n"+g.metrics()+"\n"+g.memoryInfo():"");
+   lanes.setText(live?g.parallelInfo():"等待直播");
+   reserve.setText(live?g.metrics()+"\n"+g.memoryInfo()+"\n"+g.constraint()+" · "+g.paceReason()+" · "+g.playSpeed+"×":"等待直播");
    rates.setText("实时读取 "+(fresh?StreamGuard.precise(last.values[3]," Mbps"):"—")+"    视频码率 "+(fresh?StreamGuard.precise(last.values[2]," Mbps"):"—"));
    if(!live)points.clear();
    chart.update(points,t,goal);
@@ -442,21 +519,37 @@ final class Sheets {
   }
   show(640,392,false);
  }
+ void monitorToggle(LinearLayout box,CheckBox option){
+  option.setSingleLine(false);option.setMinHeight(dp(36));option.setTextSize(13);
+  option.setPadding(dp(5),dp(3),dp(6),dp(3));
+  if(android.os.Build.VERSION.SDK_INT>=26)option.setDefaultFocusHighlightEnabled(false);
+  option.setButtonTintList(android.content.res.ColorStateList.valueOf(a.mint));
+  View.OnFocusChangeListener style=(v,f)->{
+   GradientDrawable bg=a.bg(f?0xff185454:0xff152f43);
+   bg.setStroke(dp(1),f?a.mint:0xff254156);v.setBackground(bg);
+  };
+  option.setOnFocusChangeListener(style);style.onFocusChange(option,false);
+  flow(box,option,box.getChildCount()==0?0:5);
+ }
  void performance(){
-  pad();title(root,"性能与网络");
-  TextView stats=label("",12,false);a.add(root,stats,198,4);
+  LinearLayout controls=layout(false),data=layout(false);
+  block(data,"播放状态");
+  int size=a.root.getHeight()<dp(510)?12:13;
+  TextView stats=reading(data,"",size,false);
+  block(data,"并行补流与连接");
+  TextView net=reading(data,"",size,false);
+  block(data,"内存与处理器");
+  TextView resource=reading(data,"",size,false);
   String[] keys={"resilient","reconnect","backupLine","weakHd","smartLanes","catchUp"};
   String[] labels={"动态缓冲与弱网降速","直播断流自动恢复","断流后尝试同台备用线路","超高清频繁卡顿时切换同台高清","智能并发调度","直播延迟追赶（需可靠时间戳）"};
-  LinearLayout pair=null;
   for(int i=0;i<keys.length;i++){
-   if(i%2==0){pair=layout(true);a.add(root,pair,36,0);}
    String key=keys[i];CheckBox box=new CheckBox(a);box.setTextColor(light);box.setText(labels[i]);box.setTextSize(13);
    box.setChecked(a.prefs.getBoolean(key,!key.equals("weakHd")&&!key.equals("catchUp")));
    box.setOnCheckedChangeListener((v,on)->{
     a.prefs.edit().putBoolean(key,on).apply();
     if(a.player!=null){a.player.guard.apply();if(key.equals("reconnect")&&!on&&a.player.guard.waiting)a.player.guard.stop("已停止重连");}
    });
-   slot(pair,box,0);
+   monitorToggle(controls,box);
   }
   boolean fire=a.cleanup!=null&&TvCleanup.supported(a);
   TextView detail=fire?label(a.cleanup.summary(),12,false):null;
@@ -466,12 +559,13 @@ final class Sheets {
    box.setOnCheckedChangeListener((v,on)->{
     a.cleanup.enable(on);detail.setText(a.cleanup.summary());
    });
-   LinearLayout cleanRow=layout(true);a.add(root,cleanRow,38,3);
-   slot(cleanRow,box,0);
-   cleanRow.addView(btn("保留名单",()->child(()->child(parent).performance()).keepApps()),dp(130),-1);
-   detail.setPadding(dp(8),0,0,0);a.add(root,detail,26,0);
+   monitorToggle(controls,box);
+   TextView keep=btn("保留名单  ›",()->child(()->child(parent).performance()).keepApps());
+   keep.setSingleLine(false);keep.setMinHeight(dp(39));flow(controls,keep,5);
+   detail.setLineSpacing(dp(3),1);detail.setPadding(0,0,0,dp(3));flow(controls,detail,6);
   }
-  show(706,fire?468:396,false);
+  monitorLayout("性能与网络",controls,data,278);
+  show(884,540,false);controls.post(()->controls.getChildAt(0).requestFocus());
   Runnable update=new Runnable(){
    long wall=android.os.SystemClock.elapsedRealtime(),cpu=android.os.Process.getElapsedCpuTime();
    public void run(){
@@ -480,7 +574,10 @@ final class Sheets {
     Runtime r=Runtime.getRuntime();
     long heap=(r.totalMemory()-r.freeMemory()+android.os.Debug.getNativeHeapAllocatedSize())/1048576;
     String usage=t-wall<500?"采集中":(100*(n-cpu)/(t-wall))+"%";
-    stats.setText((a.player==null?"等待播放":a.player.guard.diagnostics())+"\n进程 CPU（单核 100%） "+usage+"   ·   Java 与原生堆 "+heap+" MiB");
+    StreamGuard g=a.player==null?null:a.player.guard;
+    stats.setText(g==null?"等待播放":g.diagnostics());
+    net.setText(g==null?"等待播放":g.parallelInfo()+"\n"+g.metrics()+"\n"+g.networkInfo());
+    resource.setText((g==null?"":g.memoryInfo()+"\n")+"进程 CPU（单核 100%） "+usage+"   ·   Java 与原生堆 "+heap+" MiB");
     if(fire)detail.setText(a.cleanup.summary());
     wall=t;cpu=n;stats.postDelayed(this,2000);
    }

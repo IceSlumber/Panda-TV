@@ -625,7 +625,7 @@ final class StreamGuard {
     "\n本次加载 "+(p.loadedAt==0?"—":p.openedMs+" ms")+"   ·   播放准备 "+(p.loadedAt==0?"—":p.decodeMs+" ms")+"   ·   "+p.probe+
     "\n当前缓冲 "+precise(buffer," 秒")+"   ·   前向上限 "+limit+" MiB   ·   保护 "+applied+"/3"+(playSpeed!=1?" · "+playSpeed+"×":"")+
     "\n读取 "+precise(speed/125000," Mbps")+"   ·   视频 "+precise(rate/1000000," Mbps")+
-    "\n缓冲 "+policy.stalls+" 次   ·   重连 "+reconnects+" 次   ·   "+(p.paused?"已暂停":waiting?"等待重连":alternative?"同台备用线路":"原始线路")+"\n"+paceReason()+" · 容量与窗口估计 "+precise(attainable," 秒")+" · "+constraint()+"\n"+parallelInfo()+"\n"+metrics()+"\n"+memoryInfo()+"\n"+networkInfo();
+    "\n缓冲 "+policy.stalls+" 次   ·   重连 "+reconnects+" 次   ·   "+(p.paused?"已暂停":waiting?"等待重连":alternative?"同台备用线路":"原始线路")+"\n"+paceReason()+" · 容量与窗口估计 "+precise(attainable," 秒")+" · "+constraint();
  }
  static String precise(double v,String unit){return v<0?"—":String.format(Locale.ROOT,"%.2f",v)+unit;}
 }

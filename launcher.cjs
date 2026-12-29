@@ -13,54 +13,59 @@ const fs=require('fs'),{chromium}=require(process.env.PW_PATH||'playwright');
  const W=w/h*100;
  function grad(x,y,a,b,...colors){const g=c.createLinearGradient(x,y,a,b);colors.forEach((clr,i)=>g.addColorStop(i/(colors.length-1),clr));return g}
  function fill(path,color){c.fillStyle=color;c.fill(new Path2D(path))}
- function oval(x,y,rx,ry,color,angle=0){
-  c.beginPath();c.ellipse(x,y,rx,ry,angle,0,Math.PI*2);c.fillStyle=color;c.fill();
- }
+ const ink='#10132c';
+ const stroke=(path,color,width)=>{
+  c.strokeStyle=color;c.lineWidth=width;c.lineJoin=c.lineCap='round';c.stroke(new Path2D(path));
+ };
+ const circle=(x,y,r,color)=>{c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=color;c.fill()};
  if(!adaptive){
   c.beginPath();
   if(kind==='round')c.arc(50,50,50,0,Math.PI*2);
-  else c.roundRect(0,0,W,100,banner||kind==='tv'?0:22);
+  else c.roundRect(0,0,W,100,banner||kind==='tv'?0:23);
   c.clip();
-  c.fillStyle=banner?grad(0,0,W,90,'#087e79','#063e47','#061d30'):grad(10,0,82,100,'#69f4c9','#14c6aa','#008e89');
+  c.fillStyle=banner?grad(0,0,W,100,'#233ed7','#172178','#111441'):grad(0,0,90,110,'#59baff','#476bff','#5326d9');
   c.fillRect(0,0,W,100);
   if(banner){
-   for(const radius of [43,51,59,67]){
-    c.beginPath();c.arc(43,50,radius,0,Math.PI*2);
-    c.strokeStyle='#66ffe21c';c.lineWidth=.6;c.stroke();
+   for(let r=41;r<=113;r+=12){
+    c.beginPath();c.arc(44,50,r,0,Math.PI*2);c.lineWidth=.7;c.strokeStyle='#95d9ff20';c.stroke();
    }
-   c.fillStyle='#fff';c.font='900 23px "Microsoft YaHei"';c.fillText('熊猫',84,57);
-   c.fillStyle='#62ffce';c.font='900 25px Arial';c.fillText('TV',132,57);
-   c.font='bold 6px Arial';c.letterSpacing='2.8px';c.fillText('PANDA TV',86,70);
+   c.fillStyle='#fff';c.font='900 22px "Microsoft YaHei"';c.fillText('熊猫',85,56);
+   c.fillStyle='#fff180';c.font='900 23px Arial';c.fillText('TV',131,56);
+   c.fillStyle='#c6dfff';c.font='bold 6px Arial';c.letterSpacing='2.5px';c.fillText('PANDA TV',87,69);
   }
  }
- c.translate(banner?43:50,50);
- const k=banner?.79:adaptive?.66:kind==='round'?.94:1;
+ c.translate(banner?42:50,50);
+ const k=banner?.73:adaptive?.64:kind==='round'?.91:1;
  c.scale(k,k);c.translate(-50,-50);
- const dark='#102331',light=mono?'#fff':grad(45,28,55,87,'#ffffff','#feffff','#d7f3ee');
- for(const x of [22,78])oval(x,29,15,15,mono?'white':dark);
- if(mono)c.globalCompositeOperation='destination-out';
- else for(const x of [22,78])oval(x,30,8,8,'#334956');
- if(mono)for(const x of [22,78])oval(x,30,8,8,'#000');
- c.globalCompositeOperation='source-over';
- const face='M 50 18 C 72 18 90 35 90 58 C 90 77 72 86 50 86 C 28 86 10 77 10 58 C 10 35 28 18 50 18 Z';
- if(!mono){c.save();c.translate(0,2);fill(face,'#06364040');c.restore()}
- fill(face,light);
- if(mono)c.globalCompositeOperation='destination-out';
- for(const side of [-1,1]){
-  oval(50+side*18,52,11.5,15,dark,-side*.6);
-  if(!mono)oval(50+side*23,66,5,2.5,'#ffb59e');
+ const antenna='M38 11 L50 25 L64 9';
+ stroke(antenna,mono?'white':ink,5);
+ for(const [x,y] of [[38,11],[64,9]])circle(x,y,3.6,mono?'white':'#fff180');
+ for(const x of [21,79]){
+  circle(x,30,14.5,mono?'white':ink);
+  if(!mono)circle(x,30,8.7,'#364364');
  }
- fill('M44 62 Q44 59 50 59 Q56 59 56 62 Q56 64 50 67 Q44 64 44 62',dark);
- c.strokeStyle=dark;c.lineWidth=2.5;c.lineCap='round';c.stroke(new Path2D('M50 66 V69 M42 69 Q46 75 50 69 Q54 75 58 69'));
- c.globalCompositeOperation='source-over';
- oval(34,50,4.1,4.1,'#fff');
- fill('M64 45 Q63 44 62 46 L62 54 Q62 56 64 55 L71 51 Q73 50 71 49 Z',mono?'white':'#65ffce');
+ const screen='M50 23 C80 23 89 25 92 47 C96 77 88 87 50 87 C12 87 4 77 8 47 C11 25 20 23 50 23Z';
  if(!mono){
-  c.save();c.translate(50,22);
-  fill('M-2 1 Q2 -14 19 -14 Q17 0 -2 1','#006550');
-  fill('M-2 1 Q2 -11 19 -14 Q9 -9 -2 1','#afff78');
-  fill('M0 1 Q-13 1 -14 -10 Q-2 -9 0 1','#008966');
-  c.restore();
+  c.save();c.translate(0,3);fill(screen,'#11103866');stroke(screen,'#11103866',6);c.restore();
+ }
+ fill(screen,mono?'white':grad(45,31,50,88,'#fff','#fff','#b9dbff'));
+ if(!mono)stroke(screen,ink,5);
+ if(mono)c.globalCompositeOperation='destination-out';
+ for(const x of [31,69]){
+  c.save();c.translate(x,52);c.rotate(x===31?.47:-.47);
+  c.beginPath();c.ellipse(0,0,11,14,0,0,Math.PI*2);c.fillStyle=ink;c.fill();c.restore();
+  if(!mono){
+   c.beginPath();c.ellipse(x===31?23:77,67,5,2.6,0,0,Math.PI*2);c.fillStyle='#ff8d91';c.fill();
+  }
+ }
+ fill('M44 60 Q44 57.5 50 57.5 Q56 57.5 56 60 Q56 62 50 65 Q44 62 44 60Z',ink);
+ stroke('M50 63 V66 M42 66 Q46 71 50 66 Q54 71 58 66',ink,2.6);
+ fill('M44 68 Q50 84 56 68Z',ink);
+ c.globalCompositeOperation='source-over';
+ if(!mono)fill('M47 71 Q50 76 53 71 Q50 69 47 71Z','#ff8189');
+ for(const x of [33,67]){
+  circle(x-1.3,49,3.6,'white');
+  if(!mono)circle(x+2.8,54.5,1.4,'#a9d9ff');
  }
  const result=document.createElement('canvas');result.width=w;result.height=h;const out=result.getContext('2d');out.imageSmoothingQuality='high';out.drawImage(canvas,0,0,w,h);
  return result.toDataURL().split(',')[1];
@@ -80,7 +85,7 @@ const fs=require('fs'),{chromium}=require(process.env.PW_PATH||'playwright');
  for(const v of [26,33])for(const name of ['icon','round']){
   put('mipmap-anydpi-v'+v,name+'.xml','<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/lanbo_bg"/><foreground android:drawable="@mipmap/fg"/>'+(v>=33?'<monochrome android:drawable="@mipmap/mono"/>':'')+'</adaptive-icon>');
  }
- put('drawable','lanbo_bg.xml','<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><gradient android:startColor="#69f4c9" android:centerColor="#14c6aa" android:endColor="#008e89" android:angle="315"/></shape>');
+ put('drawable','lanbo_bg.xml','<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><gradient android:startColor="#59baff" android:centerColor="#476bff" android:endColor="#5326d9" android:angle="315"/></shape>');
  await p.evaluate(()=>{for(const [w,k] of [[640,'banner'],[160,'icon'],[112,'round']]){let im=new Image();im.src='data:image/png;base64,'+icon(w,k);document.body.append(im)}});
  await p.waitForTimeout(150);await p.screenshot({path:'docs/images/panda.png'});
  await b.close();

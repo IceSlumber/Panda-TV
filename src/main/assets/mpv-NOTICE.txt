@@ -1,4 +1,4 @@
-熊猫TV 3.0.0
+熊猫TV 3.0.1
 直播主播放使用 mpv-android 2026-09-17 的 libmpv、FFmpeg 和 JNI，预览使用 C++ / FFmpeg 关键帧解码。
 上游源码与构建脚本 https://github.com/mpv-android/mpv-android/tree/2026-09-17/buildscripts
 原始发布 https://github.com/mpv-android/mpv-android/releases/tag/2026-09-17

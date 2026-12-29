@@ -57,7 +57,7 @@ nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
 #health div,#tracePlot{background:#0a1627;border-radius:14px;padding:12px}
 #health b{font:600 20px system-ui;display:block;margin-top:4px}
 #tracePlot canvas{width:100%;height:118px;display:block}
-#tracePlot .head{font-size:12px;color:var(--muted)}
+#tracePlot .head{flex-wrap:wrap;gap:5px;font-size:12px;color:var(--muted)}
 #events{display:grid;gap:6px;max-height:270px;overflow:auto}
 #events button{white-space:normal;text-align:left;font-size:13px;padding:10px}
 #events button.chosen{background:#143a40;color:var(--green)}
@@ -73,7 +73,7 @@ nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
 #netLine{color:var(--green);margin-top:8px;font-size:14px}#netBox .head{flex-wrap:wrap}
 @media(max-width:540px){header{gap:5px}.brand small{display:none}#link{font-size:12px;padding:7px 10px}.brand{font-size:17px}#netBox{padding:14px}}
 </style>
-<header><div class="brand"><svg width="38" height="38" viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="22" fill="#18c8a9"/><g fill="#102331"><circle cx="22" cy="29" r="15"/><circle cx="78" cy="29" r="15"/><path fill="white" d="M50 18C72 18 90 35 90 58C90 77 72 86 50 86C28 86 10 77 10 58C10 35 28 18 50 18Z"/><ellipse cx="32" cy="52" rx="12" ry="15" transform="rotate(34 32 52)"/><ellipse cx="68" cy="52" rx="12" ry="15" transform="rotate(-34 68 52)"/><circle cx="34" cy="50" r="4" fill="white"/><path d="M62 44V56L73 50Z" fill="#65ffce"/><path d="M44 62Q44 59 50 59Q56 59 56 62Q56 64 50 67Q44 64 44 62"/><path d="M50 66V69M42 69Q46 75 50 69Q54 75 58 69" stroke="#102331" stroke-width="2.5" fill="none"/><path fill="#006550" d="M48 23Q52 8 69 8Q67 22 48 23M50 23Q37 23 36 12Q48 13 50 23"/></g></svg>熊猫TV<small>局域网遥控器</small></div><button class="tag" id="link" aria-controls="netBox" aria-expanded="false">正在连接</button></header>
+<header><div class="brand"><svg width="38" height="38" viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="pandaBG" x2=".8" y2="1"><stop stop-color="#59baff"/><stop offset="1" stop-color="#5326d9"/></linearGradient></defs><rect width="100" height="100" rx="23" fill="url(#pandaBG)"/><g fill="#10132c"><path d="M38 11L50 25L64 9" stroke="#10132c" stroke-width="5" fill="none"/><circle cx="38" cy="11" r="4" fill="#fff180"/><circle cx="64" cy="9" r="4" fill="#fff180"/><circle cx="21" cy="30" r="15"/><circle cx="79" cy="30" r="15"/><path d="M50 23C80 23 89 25 92 47C96 77 88 87 50 87C12 87 4 77 8 47C11 25 20 23 50 23Z" stroke="#10132c" stroke-width="5" fill="white"/><ellipse cx="31" cy="52" rx="11" ry="14" transform="rotate(27 31 52)"/><ellipse cx="69" cy="52" rx="11" ry="14" transform="rotate(-27 69 52)"/><circle cx="32" cy="49" r="4" fill="white"/><circle cx="66" cy="49" r="4" fill="white"/><path d="M44 60Q44 57.5 50 57.5Q56 57.5 56 60Q56 62 50 65Q44 62 44 60M44 68Q50 84 56 68Z"/><path d="M50 63V66M42 66Q46 71 50 66Q54 71 58 66" stroke="#10132c" stroke-width="3" fill="none"/><path d="M19 67h8M73 67h8" stroke="#ff8d91" stroke-linecap="round" stroke-width="5"/></g></svg>熊猫TV<small>局域网遥控器</small></div><button class="tag" id="link" aria-controls="netBox" aria-expanded="false">正在连接</button></header>
 <section id="netBox" hidden><div class="head"><h3>局域网连接</h3><div class="row"><button id="netRefresh">访问记录</button><button id="netRetry" class="hot">立即重连</button></div></div><div id="netLine"></div><pre id="netEvents"></pre></section>
 <div id="msg" role="status"></div><div id="toast" role="status" hidden></div>
 <section id="login"><p>请保持播放器在前台，并连接到同一局域网。</p><button class="hot" id="go">重新连接</button></section>
@@ -513,28 +513,61 @@ function renderTrace(data){
  }
  const canvas=$('plot'),ctx=canvas.getContext('2d'),values=samples.map(p=>p.buffer).filter(Number.isFinite);
  const lo=values.length?Math.min(...values):0,hi=values.length?Math.max(...values):1;
- const pad=Math.max(.05,(hi-lo)*.12),min=Math.max(0,lo-pad),max=hi+pad;
- const yFor=n=>215-200*(n-min)/(max-min);
- ctx.clearRect(0,0,720,236);
+ const pad=Math.max(.25,(hi-lo)*.12),min=Math.max(0,Math.floor((lo-pad)*2)/2),max=Math.max(min+1,Math.ceil((hi+pad)*2)/2);
+ const w=canvas.clientWidth||360,h=canvas.clientHeight||118,dpr=Math.min(2,window.devicePixelRatio||1);
+ if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){
+  canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)
+ }
+ ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
  const end=chosen?chosen.t+15000:data.now,start=end-(chosen?75000:60000);
- const x=t=>720*(t-start)/(end-start);
- ctx.lineWidth=2;ctx.strokeStyle='#24354c';
- for(let y of [15,115,215]){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(720,y);ctx.stroke()}
- if(v&&v.target>0&&v.target>=min&&v.target<=max){
-  ctx.strokeStyle='#ffd48d';ctx.setLineDash([10,8]);ctx.beginPath();ctx.moveTo(0,yFor(v.target));ctx.lineTo(720,yFor(v.target));ctx.stroke();ctx.setLineDash([])
+ ctx.font='11px system-ui';ctx.textAlign='right';ctx.textBaseline='middle';
+ const left=ctx.measureText(max.toFixed(2)).width+8,right=w-9;
+ const x=t=>left+(right-left)*(t-start)/(end-start),yFor=n=>h-10-(h-20)*(n-min)/(max-min);
+ ctx.lineWidth=1;ctx.strokeStyle='#1b3349';ctx.fillStyle='#97b4ca';
+ ctx.beginPath();
+ for(let i=0;i<3;i++){
+  const value=min+(max-min)*i/2,y=yFor(value);
+  ctx.fillText(value.toFixed(2),left-7,y);ctx.moveTo(left,y);ctx.lineTo(right,y)
  }
- ctx.lineWidth=4;ctx.strokeStyle='#62efd0';ctx.beginPath();
- let prev;
- for(const p of rows){
-  if(p.kind==='选台'||p.ch!==point.ch){prev=null;continue}
-  if(p.buffer==null){if(p.kind==='sample')prev=null;continue}
-  const xx=x(p.t),yy=yFor(p.buffer);
-  if(!prev||p.t-prev.t>3500||p.ch!==prev.ch)ctx.moveTo(xx,yy);else ctx.lineTo(xx,yy);prev=p
- }
+ for(let t=start;t<=end;t+=15000){ctx.moveTo(x(t),10);ctx.lineTo(x(t),h-10)}
  ctx.stroke();
- if(prev){ctx.fillStyle='#62efd0';ctx.beginPath();ctx.arc(x(prev.t),yFor(prev.buffer),5,0,Math.PI*2);ctx.fill()}
- if(chosen){ctx.strokeStyle='#ffd48d';ctx.beginPath();ctx.moveTo(x(chosen.t),0);ctx.lineTo(x(chosen.t),236);ctx.stroke()}
- $('plotMax').textContent=min.toFixed(2)+' – '+max.toFixed(2)+' 秒';
+ const wash=ctx.createLinearGradient(0,0,0,h),stroke=ctx.createLinearGradient(left,0,right,0);
+ wash.addColorStop(0,'#40f8ce85');wash.addColorStop(.5,'#22cbbd38');wash.addColorStop(1,'#1092b502');
+ stroke.addColorStop(0,'#42bfff');stroke.addColorStop(1,'#69ffcc');
+ const dot=(p,r,color)=>{ctx.fillStyle=color;ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fill()};
+ let run=[];
+ function flush(){
+  if(run.length===1)dot(run[0],2,'#67edd2');
+  if(run.length>1){
+   const path=new Path2D();path.moveTo(run[0].x,run[0].y);
+   let m=0;
+   for(let i=1;i<run.length;i++){
+    const a=run[i-1],b=run[i],c=run[i+1],d=(b.x-a.x)/3;
+    const before=(b.y-a.y)/(b.x-a.x),after=c?(c.y-b.y)/(c.x-b.x):0;
+    const next=before*after<=0?0:2*before*after/(before+after);
+    path.bezierCurveTo(a.x+d,a.y+m*d,b.x-d,b.y-next*d,b.x,b.y);m=next
+   }
+   const area=new Path2D(path);area.lineTo(run[run.length-1].x,h);area.lineTo(run[0].x,h);area.closePath();
+   ctx.fillStyle=wash;ctx.fill(area);ctx.lineWidth=2.3;ctx.strokeStyle=stroke;ctx.lineJoin='round';ctx.stroke(path)
+  }
+  run=[]
+ }
+ for(const p of rows){
+  if(p.kind==='选台'||p.ch!==point.ch){flush();continue}
+  if(p.kind!=='sample')continue;
+  if(!Number.isFinite(p.buffer)||p.t<start||p.t>end){flush();continue}
+  const prev=run[run.length-1];
+  if(prev&&(p.t-prev.t>3500||p.t<=prev.t))flush();
+  run.push({x:x(p.t),y:yFor(p.buffer),t:p.t})
+ }
+ const last=run[run.length-1];flush();
+ ctx.strokeStyle='#ffd48d';ctx.lineWidth=1;
+ if(v&&v.target>0&&v.target>=min&&v.target<=max){
+  ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(left,yFor(v.target));ctx.lineTo(right,yFor(v.target));ctx.stroke();ctx.setLineDash([])
+ }
+ if(chosen){ctx.beginPath();ctx.moveTo(x(chosen.t),0);ctx.lineTo(x(chosen.t),h);ctx.stroke()}
+ if(last&&(chosen||end-last.t<4000)){dot(last,8,'#64ffcb36');dot(last,4,'#6affd2');dot(last,2,'white')}
+ $('plotMax').textContent=values.length?'最低 '+lo.toFixed(2)+' · 最高 '+hi.toFixed(2)+' 秒':'等待采样';
  $('plotLeft').textContent=chosen?'事发前 60 秒':'60 秒前';$('plotRight').textContent=chosen?'事发后 15 秒':'现在';
  const list=$('events');list.textContent='';
  if(!items.length)list.append(text('small','暂无异常记录'));
