@@ -130,7 +130,7 @@ public class Main extends Activity {
     checkingNetwork=true;
     networkCheck.execute(()->{
      String found=null;
-     try{found=Remote.localIp();}catch(Exception ignored){}
+     try{found=lanGuard.address();}catch(Exception ignored){lanGuard.link=null;try{found=Remote.localIp();}catch(Exception unavailable){}}
      final String address=found;
      lanHandler.post(()->{checkingNetwork=false;if(active)applyNetwork(address);});
     });
@@ -143,9 +143,12 @@ public class Main extends Activity {
  void applyNetwork(String ip){
    try{
     missingNetwork=ip==null?missingNetwork+1:0;
-    if(remote!=null&&(!remote.healthy()||missingNetwork>=3||ip!=null&&!remote.host.equals(ip+":8978")))stopRemote();
-    if(ip!=null&&remote==null){remote=new Remote(Main.this,ip);lanGuard.bind(ip);}
-    lanStatus=remote==null?"等待 Wi-Fi 或有线网络，连接后自动开启":!remote.ready()?"正在连接局域网…":"http://"+remote.host+"\n同一局域网可免配对控制和查看订阅网址  ·  进入后台自动关闭";
+    LanGuard.Link link=lanGuard.link;
+    boolean moved=link!=null&&link.ip.equals(ip)&&!lanGuard.scope.equals(link.key);
+    if(remote!=null&&(moved||!remote.healthy()||missingNetwork>=3||ip!=null&&!remote.host.equals(ip+":8978")))stopRemote();
+    if(ip!=null&&remote==null){lanGuard.bind(ip);remote=new Remote(Main.this,ip);}
+    lanGuard.tick(remote);
+    lanStatus=remote==null?"等待 Wi-Fi 或有线网络，连接后自动开启":!remote.ready()?"正在连接局域网…":"http://"+remote.host+"\n"+lanGuard.info();
    }catch(Exception ex){if(remote==null)lanStatus="局域网管理暂不可用，正在重试（端口 8978）";}
    if(lanAddress!=null&&!lanStatus.contentEquals(lanAddress.getText())){lanAddress.setText(lanStatus);Sheets.code(Main.this);}
  }
@@ -493,7 +496,7 @@ public class Main extends Activity {
   finishAndRemoveTask();
  }
  protected void onDestroy(){
-  guide.destroy();epg.destroy();networkCheck.shutdownNow();worker.shutdownNow();super.onDestroy();
+  guide.destroy();epg.destroy();lanGuard.probes.shutdownNow();networkCheck.shutdownNow();worker.shutdownNow();super.onDestroy();
   if(quitting){
    // onStop has saved the channel, stopped playback and unbound services.
    // Explicit exit also releases native libraries retained by cached processes.

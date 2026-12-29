@@ -63,7 +63,7 @@ final class Remote implements ServiceConnection {
  private IData service;
  private volatile boolean failed,online;
  private final long started=SystemClock.elapsedRealtime();
- private final ThreadPoolExecutor output=new ThreadPoolExecutor(1,2,5,TimeUnit.SECONDS,new ArrayBlockingQueue<>(8));
+ private final ThreadPoolExecutor output=new ThreadPoolExecutor(2,2,5,TimeUnit.SECONDS,new ArrayBlockingQueue<>(8));
  Remote(Main a,String ip)throws Exception{
   app=a;this.ip=ip;host=ip+":8978";
   instance=a.lanSession.instance;handled=a.lanSession.handled;
@@ -75,7 +75,13 @@ final class Remote implements ServiceConnection {
  public void onServiceConnected(ComponentName name,IBinder binder){
   if(app.remote!=this)return;
   service=IData.Stub.asInterface(binder);
-  try{service.listen(ip,client);}catch(RemoteException e){failed=true;}
+  try{service.listen(ip,app.lanGuard.scope,client);}catch(RemoteException e){failed=true;}
+ }
+ void rebind(){
+  if(service!=null&&ready())try{service.listen(ip,app.lanGuard.scope,client);}catch(RemoteException e){lost();}
+ }
+ void changed(){
+  if(service!=null&&ready())try{service.changed(client);}catch(RemoteException e){lost();}
  }
  void lost(){
   failed=true;
@@ -134,6 +140,11 @@ final class Remote implements ServiceConnection {
    return new JSONObject().put("status",state.optString("epgStatus")).put("channels",data).toString().getBytes("UTF-8");
   }
   JSONObject req=new JSONObject(request);
+  if("lanPing".equals(req.optString("op"))){
+   FutureTask<String> ping=new FutureTask<>(()->new JSONObject().put("instance",instance).toString());
+   app.runOnUiThread(ping);
+   return ping.get(1500,TimeUnit.MILLISECONDS).getBytes("UTF-8");
+  }
   if("diagnose".equals(req.optString("op"))){
    return app.trace.snapshot(req.optLong("event",-1),req.optBoolean("all")).toString().getBytes("UTF-8");
   }

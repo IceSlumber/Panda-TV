@@ -29,11 +29,15 @@ public final class DataService extends Service {
  }
  volatile boolean closed;
  final IData.Stub binder=new IData.Stub(){
-  public void listen(String ip,IPlayer owner){
+  public void changed(IPlayer owner){
+   ui.post(()->{if(server!=null&&server.owner.asBinder().equals(owner.asBinder()))server.changed();});
+  }
+  public void listen(String ip,String scope,IPlayer owner){
    ui.post(()->{
     if(closed||!owner.asBinder().isBinderAlive())return;
     closeServer();
     try{
+     LanJournal.shared.scope(scope);
      server=new LanServer(DataService.this,ip,owner);
      owner.ready(true);ui.postDelayed(check,5000);
     }catch(Exception ex){

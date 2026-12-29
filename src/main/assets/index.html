@@ -66,8 +66,15 @@ nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
 #liveCache{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}#liveCache button{padding:9px 2px}
 #liveDetails summary{color:var(--green);padding:12px 0;cursor:pointer}
 #health b{font-size:clamp(14px,3.8vw,19px);font-variant-numeric:tabular-nums}
+#link{background:#11283a;border:1px solid #315068;border-radius:24px;padding:8px 14px;letter-spacing:0;font-size:13px;font-weight:550;white-space:nowrap}
+#link.ok{color:var(--green);border-color:#285852}#link.warn{color:#ffd392}#link.bad{color:#ffadad}
+#netBox{padding:18px 20px;margin:0 0 16px;border:1px solid #315068;border-radius:18px;background:linear-gradient(125deg,#152f43,#101d31)}
+#netBox h3{margin:0}#netBox pre{white-space:pre-wrap;overflow:auto;max-height:200px;color:#b9ccdf;font:13px/1.8 system-ui;margin:12px 0 0}
+#netLine{color:var(--green);margin-top:8px;font-size:14px}#netBox .head{flex-wrap:wrap}
+@media(max-width:540px){header{gap:5px}.brand small{display:none}#link{font-size:12px;padding:7px 10px}.brand{font-size:17px}#netBox{padding:14px}}
 </style>
-<header><div class="brand"><svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#184965"/><path d="M9 8L27 20 9 32Z" fill="#549aff"/><path d="M17 8L35 20 17 32Z" fill="#60eed1"/></svg>蓝波直播<small>局域网遥控器</small></div><div class="tag" id="link">正在连接</div></header>
+<header><div class="brand"><svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#184965"/><path d="M9 8L27 20 9 32Z" fill="#549aff"/><path d="M17 8L35 20 17 32Z" fill="#60eed1"/></svg>蓝波直播<small>局域网遥控器</small></div><button class="tag" id="link" aria-controls="netBox" aria-expanded="false">正在连接</button></header>
+<section id="netBox" hidden><div class="head"><h3>局域网连接</h3><div class="row"><button id="netRefresh">访问记录</button><button id="netRetry" class="hot">立即重连</button></div></div><div id="netLine"></div><pre id="netEvents"></pre></section>
 <div id="msg" role="status"></div><div id="toast" role="status" hidden></div>
 <section id="login"><p>请保持播放器在前台，并连接到同一局域网。</p><button class="hot" id="go">重新连接</button></section>
 <main id="main" hidden><div class="side">
@@ -316,10 +323,52 @@ function draw(){
 }
 let failures=0,pending=false,command=false,controller,started=0;
 const queue=[];
+let events=null,pushRetry=0,lastBeat=0,rtt=0,beatCheck,refreshNeeded=false;
+function connection(label,style='warn'){
+ $('link').className='tag '+style;$('link').textContent=label;
+ $('netLine').textContent=location.host+'  ·  '+label+'  ·  '+(events?.readyState===1?'实时通知':'定时同步');
+}
+function closeEvents(){
+ clearTimeout(beatCheck);if(events)events.close();events=null
+}
+function monitorBeat(){
+ clearTimeout(beatCheck);lastBeat=Date.now();
+ beatCheck=setTimeout(()=>{closeEvents();pushRetry=Date.now()+15000;poll(0)},16000)
+}
+function subscribe(){
+ if(document.hidden||events||Date.now()<pushRetry||!window.EventSource)return;
+ let feed;try{feed=events=new EventSource('/events')}catch(e){pushRetry=Date.now()+60000;return}let first=true;
+ monitorBeat();
+ feed.addEventListener('beat',monitorBeat);
+ feed.onmessage=()=>{
+  if(events!==feed)return;monitorBeat();
+  if(first){first=false;return}
+  if(pending)refreshNeeded=true;else poll(120+Math.random()*140)
+ };
+ feed.onerror=()=>{if(events!==feed)return;closeEvents();pushRetry=Date.now()+30000;if(!pending)poll(1200)}
+}
+async function showNetwork(){
+ const c=new AbortController(),stop=setTimeout(()=>c.abort(),3500);
+ try{
+  const response=await fetch('/lan?detail',{headers:{'X-Lanbo-Report':'1'},cache:'no-store',signal:c.signal});
+  const d=await response.json();
+  $('netEvents').textContent=['近 30 分钟  '+d.peers.length+' 个访问地址    实时通知  '+d.push+' 路    等待请求  '+d.queued,
+   ...d.peers.map(x=>(x.mobile?'移动端':'浏览器')+' · '+x.age+' 秒前访问'),'','服务记录',...d.events].join('\n')
+ }catch(e){$('netEvents').textContent='访问记录暂不可用。请确认电视正在运行蓝波。'}
+ finally{clearTimeout(stop)}
+}
+$('link').onclick=()=>{const panel=$('netBox');panel.hidden=!panel.hidden;$('link').setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)showNetwork()};
+$('netRefresh').onclick=showNetwork;$('netRetry').onclick=()=>$('go').click();
+window.addEventListener('pagehide',closeEvents);
+window.addEventListener('offline',()=>{closeEvents();connection('网络已断开','bad')});
 function poll(delay){clearTimeout(timer);if(!document.hidden)timer=setTimeout(()=>send(),delay)}
 function resume(){
- if(document.hidden){clearTimeout(timer);return}
- if(pending&&Date.now()-started>9000)controller?.abort();
+ if(document.hidden){clearTimeout(timer);closeEvents();if(!command&&pending){seq++;pending=false;controller?.abort();}connection('页面已暂停');return}
+ if(pending&&(!command||Date.now()-started>9000)){
+  controller?.abort();seq++;pending=false;
+  if(command){command=false;queue.length=0;toast('请核对上次操作结果')}
+ }
+ if(events&&Date.now()-lastBeat>15000)closeEvents();
  if(!pending)poll(0);if(scheduleRetry&&!$('guide').hidden)schedule()
 }
 document.addEventListener('visibilitychange',resume);
@@ -333,9 +382,9 @@ async function request(body,write,independent=false){
   const ctrl=new AbortController();if(!independent)controller=ctrl;
   const limit=setTimeout(()=>ctrl.abort(),write?7500:5500);
   try{
-   const r=await fetch('/api',{signal:ctrl.signal,cache:'no-store',method:'POST',headers:{'Content-Type':'application/json'},body});
+   const since=performance.now();const r=await fetch('/api',{signal:ctrl.signal,cache:'no-store',method:'POST',headers:{'Content-Type':'application/json'},body});
    if(!r.ok)throw Error();
-   return await r.json()
+   const data=await r.json();if(!independent)rtt=Math.round(performance.now()-since);return data
   }catch(e){
    if(attempt||document.hidden||!independent&&serial!==seq)throw e;
    await new Promise(resolve=>setTimeout(resolve,220))
@@ -373,7 +422,7 @@ async function send(op='status',value='',extra={}){
    s.channels=state.channels;s.epg=state.epg
   }
   if(!s.error&&!Array.isArray(s.channels))throw Error();
-  failures=0;poll(s.guide?.busy||s.loading||s.stage==='缓冲中'?1100:6500);
+  failures=0;subscribe();poll(s.guide?.busy||s.loading||s.stage==='缓冲中'?1100:events?.readyState===1?14000:6500);
   if(s.error){queue.length=0;toast(s.error);poll(0);return}
   if(op==='sourceSave'||op==='sourceDelete'){cancelEdit();toast(op==='sourceDelete'?'已删除':s.loading?'正在验证节目源':'节目源已保存')}
   if(op==='sourceUse')cancelEdit();
@@ -388,7 +437,7 @@ async function send(op='status',value='',extra={}){
   if(!state&&!s.channels.length)tab('sources');
   if(state&&state.activeId!==s.activeId)$('search').value='';
   $('login').hidden=true;$('main').hidden=false;$('msg').textContent=s.message;
-  $('link').className='ok';$('link').textContent='已连接';$('number').textContent=s.channels.length?'CH '+String(s.pos+1).padStart(2,'0'):'';
+  connection((rtt>1500?'响应慢':'已连接')+' · '+rtt+' ms',rtt>1500?'warn':'ok');$('number').textContent=s.channels.length?'CH '+String(s.pos+1).padStart(2,'0'):'';
   $('now').textContent=s.channels[s.pos]||'尚未添加频道';$('detail').textContent=s.audio;$('source').textContent=s.source;
   const g=s.guide;
   if(!state||state.guide.activeId!==g.activeId||JSON.stringify(state.guide.sources)!==JSON.stringify(g.sources))guideList(g);
@@ -424,13 +473,13 @@ async function send(op='status',value='',extra={}){
  }catch(e){
   if(current!==seq)return;
   failures++;queue.length=0;
-  $('link').className='';$('link').textContent='正在重连…';
+  closeEvents();connection(failures>=3?'暂时无法连接':'正在重连…',failures>=3?'bad':'warn');
   if(!state||failures>=3)$('login').hidden=false;
   if(command)$('msg').textContent='尚未确认操作结果，重连后请检查。';
-  poll(Math.min(8000,700*Math.pow(2,Math.min(failures-1,4))))
- }finally{if(current===seq){pending=false;command=false;if(queue.length)send(...queue.shift())}}
+  poll(Math.min(13500,500*Math.pow(2,Math.min(failures-1,5)))*(.9+Math.random()*.2))
+ }finally{if(current===seq){pending=false;command=false;if(queue.length)send(...queue.shift());else if(refreshNeeded){refreshNeeded=false;poll(250)}}}
 }
-$('go').onclick=()=>{if(!command){controller?.abort();seq++;pending=false;send()}};send()
+$('go').onclick=()=>{if(!command){closeEvents();pushRetry=0;controller?.abort();seq++;pending=false;connection('正在重连…');send()}else toast('正在确认上次操作，请稍候')};send()
 
 const traceTime=n=>new Date(n).toLocaleTimeString('zh-CN',{hour12:false});
 function renderTrace(data){

@@ -11,6 +11,52 @@ import android.os.ParcelFileDescriptor;
 
 final class LanServer {
  final IPlayer owner;
+ final LanJournal journal=LanJournal.shared;
+ final Set<Socket> delegated=Collections.newSetFromMap(new ConcurrentHashMap<Socket,Boolean>());
+ final Set<Socket> streams=Collections.newSetFromMap(new ConcurrentHashMap<Socket,Boolean>());
+ static ThreadPoolExecutor lane(String name,int count,int queue){
+  ThreadPoolExecutor e=new ThreadPoolExecutor(count,count,8,TimeUnit.SECONDS,new ArrayBlockingQueue<>(queue),r->new Thread(r,name));
+  e.allowCoreThreadTimeOut(true);return e;
+ }
+ final ThreadPoolExecutor quick=lane("LanControl",1,5),bulk=lane("LanRead",2,6),push=lane("LanEvents",3,1);
+ final Object signal=new Object();
+ long revision;
+ void changed(){synchronized(signal){revision++;signal.notifyAll();}}
+ void busy(Socket s){
+  try{reply(s,"503 Busy","text/plain",new byte[0]);}catch(Exception ignored){}
+  drop(s);
+ }
+ void dispatch(Socket s,ThreadPoolExecutor queue,String body){
+  delegated.add(s);
+  try{queue.execute(()->{
+   try{
+    if(s.isClosed())return;
+    if(body==null)events(s);
+    else{forward(s,body);if(queue==quick)changed();}
+   }catch(Exception e){if(!s.isClosed())journal.log("请求未完成 · "+e.getClass().getSimpleName());}
+   finally{drop(s);}
+  });}catch(RejectedExecutionException ex){journal.log("请求队列已满");busy(s);}
+ }
+ void events(Socket s)throws Exception{
+  OutputStream out=s.getOutputStream();
+  out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".getBytes("UTF-8"));
+  long sent=-1;
+  while(!socket.isClosed()&&!s.isClosed()){
+   long next;
+   synchronized(signal){
+    if(sent==revision)signal.wait(9000);
+    next=revision;
+   }
+   if(s.isClosed())break;
+   out.write((sent==next?"event: beat\ndata: ok\n\n":"data: "+next+"\n\n").getBytes("UTF-8"));
+   out.flush();sent=next;clients.replace(s,SystemClock.elapsedRealtime());
+  }
+ }
+ int connections(Socket s,boolean events){
+  int count=0;
+  for(Socket x:clients.keySet())if(streams.contains(x)==events&&s.getInetAddress().equals(x.getInetAddress()))count++;
+  return count;
+ }
  final ConcurrentMap<Socket,Long> clients=new ConcurrentHashMap<>();
  final Thread listener;
  boolean healthy(){
@@ -18,8 +64,8 @@ final class LanServer {
   for(Map.Entry<Socket,Long> e:clients.entrySet())if(now-e.getValue()>14000)drop(e.getKey());
   return !socket.isClosed()&&listener.isAlive();
  }
- void drop(Socket s){clients.remove(s);try{s.close();}catch(IOException ignored){}}
- // Only timestamps, no client identifiers, addresses or request contents.
+ void drop(Socket s){clients.remove(s);streams.remove(s);delegated.remove(s);try{s.close();}catch(IOException ignored){}}
+
  volatile long lastWeb,lastTls,lastApi,mobileWeb,mobileApi;
  final String host;
  final ServerSocket socket;
@@ -30,7 +76,7 @@ final class LanServer {
  LanServer(android.content.Context a,String ip,IPlayer owner)throws Exception{
   this.owner=owner;
   pool.allowCoreThreadTimeOut(true);
-  host=ip+":8978";
+  host=ip+":8978";journal.log("管理服务启动");
   page=DataPipe.read(a.getAssets().open("index.html")).getBytes("UTF-8");
   socket=new ServerSocket();
   try{
@@ -42,15 +88,25 @@ final class LanServer {
    while(!socket.isClosed())try{
     Socket client=socket.accept();errors=0;
     if(!client.getInetAddress().isSiteLocalAddress()){client.close();continue;}
+    if(!client.getInetAddress().equals(client.getLocalAddress())){
+     journal.tcp();
+     if(connections(client,false)>=3){
+      journal.log("同一地址连接繁忙");
+      try{quick.execute(()->busy(client));}catch(RejectedExecutionException ignored){client.close();}
+      continue;
+     }
+    }
     clients.put(client,SystemClock.elapsedRealtime());
-    try{pool.execute(()->{try{serve(client);}catch(Exception ignored){}finally{drop(client);}});}
-    catch(RejectedExecutionException busy){drop(client);}
+    try{pool.execute(()->{try{serve(client);}catch(SocketTimeoutException e){journal.log("请求读取超时");}
+     catch(Exception e){if(!client.isClosed())journal.log("连接异常 · "+e.getClass().getSimpleName());}
+     finally{if(!delegated.contains(client))drop(client);}});}
+    catch(RejectedExecutionException ex){busy(client);}
    }catch(IOException e){if(socket.isClosed()||++errors>=5)break;try{Thread.sleep(200);}catch(InterruptedException stop){break;}}
   },"Lanbo-LAN");listener.start();
  }
- void close(){try{socket.close();}catch(Exception ignored){}for(Socket s:clients.keySet())drop(s);pool.shutdownNow();}
+ void close(){try{socket.close();}catch(Exception ignored){}for(Socket s:clients.keySet())drop(s);pool.shutdownNow();quick.shutdownNow();bulk.shutdownNow();push.shutdownNow();changed();}
  void serve(Socket s)throws Exception{
-  s.setSoTimeout(2400);s.setTcpNoDelay(true);InputStream in=new BufferedInputStream(s.getInputStream());
+  s.setSoTimeout(1600);s.setTcpNoDelay(true);InputStream in=new BufferedInputStream(s.getInputStream());
   StringBuilder head=new StringBuilder();
   long end=SystemClock.elapsedRealtime()+5000;
   while(head.length()<8192){
@@ -58,7 +114,7 @@ final class LanServer {
    if(head.length()==0){
     // An HTTPS-only browser may wait for a handshake on this HTTP port.
     // Release its worker immediately so HTTP fallback can proceed.
-    if(b==0x16){lastTls=SystemClock.elapsedRealtime();return;}
+    if(b==0x16){journal.log("收到 HTTPS 请求，请用 HTTP");lastTls=SystemClock.elapsedRealtime();return;}
     s.setSoTimeout(4000);
    }
    head.append((char)b);
@@ -75,6 +131,21 @@ final class LanServer {
   String path=request[1];int query=path.indexOf('?');
   if(query>=0)path=path.substring(0,query);
   if("GET".equals(request[0])||"HEAD".equals(request[0])){
+   if("/events".equals(path)&&"GET".equals(request[0])){
+    if(!("http://"+host).equals(h.get("Origin"))&&h.containsKey("Origin")){reply(s,"403 Forbidden","text/plain",new byte[0]);return;}
+    synchronized(streams){
+     if(streams.size()>=3||connections(s,true)>=1){busy(s);return;}
+     streams.add(s);
+    }
+    dispatch(s,push,null);return;
+   }
+   if("/lan".equals(path)){
+    boolean local=s.getInetAddress().equals(s.getLocalAddress());
+    if(!local&&!"1".equals(h.get("X-Lanbo-Report"))){reply(s,"403 Forbidden","text/plain",new byte[0]);return;}
+    JSONObject report=journal.report(local,request[1].endsWith("?detail"));
+    report.put("push",streams.size()).put("active",clients.size()-1).put("queued",bulk.getQueue().size()+quick.getQueue().size());
+    reply(s,"200 OK","application/json",report.toString().getBytes("UTF-8"));return;
+   }
    if("/health".equals(path)){
     reply(s,"200 OK","text/plain","Lanbo HTTP OK".getBytes("UTF-8"));return;
    }
@@ -84,12 +155,12 @@ final class LanServer {
     if("GET".equals(request[0])){
      s.getOutputStream().write(page);
      if(!s.getInetAddress().equals(s.getLocalAddress())){
-      lastWeb=SystemClock.elapsedRealtime();if(mobile)mobileWeb=lastWeb;
+      journal.seen(s.getInetAddress().getHostAddress(),mobile);lastWeb=SystemClock.elapsedRealtime();if(mobile)mobileWeb=lastWeb;
      }
     }
     return;
    }
-   if("/epg.json".equals(path)&&"GET".equals(request[0])){forward(s,"epg");return;}
+   if("/epg.json".equals(path)&&"GET".equals(request[0])){dispatch(s,bulk,"epg");return;}
    reply(s,"404 Not Found","text/plain",new byte[0]);return;
   }
   if(!"POST".equals(request[0])||!"/api".equals(path))return;
@@ -104,11 +175,14 @@ final class LanServer {
   if(!s.getInetAddress().equals(s.getLocalAddress())){
    lastApi=SystemClock.elapsedRealtime();if(mobile)mobileApi=lastApi;
   }
-  forward(s,new String(bytes,"UTF-8"));
+  String op=req.optString("op");
+  if(!s.getInetAddress().equals(s.getLocalAddress())&&"status".equals(op))journal.seen(s.getInetAddress().getHostAddress(),mobile);
+  boolean read=op.equals("status")||op.equals("schedule")||op.equals("diagnose")||op.equals("editLink")||op.equals("lanPing");
+  dispatch(s,read?bulk:quick,new String(bytes,"UTF-8"));
  }
  void forward(Socket s,String request)throws Exception{
   ParcelFileDescriptor response=owner.query(request);
-  if(response==null){reply(s,"503 Busy","text/plain",new byte[0]);return;}
+  if(response==null){journal.log("播放器接口繁忙");reply(s,"503 Busy","text/plain",new byte[0]);return;}
   try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(response)){
    DataInputStream data=new DataInputStream(in);
    int n=data.readInt();

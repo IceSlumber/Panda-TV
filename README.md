@@ -10,17 +10,32 @@
 
 > **使用前请确认网络环境。** 应用不附带直播频道、账号或录像，需自行导入有权使用的节目源。播放器在前台时默认开启免配对 HTTP 管理。同一局域网的其他设备可以控制播放、查看完整订阅网址和修改设置。请只在可信网络使用，不要将端口映射到公网。
 
-## 下载蓝波直播 v2.9.0
+## 下载蓝波直播 v2.9.1
 
 | 安装包 | 适用设备 | 下载大小 |
 | --- | --- | ---: |
-| [AFTKRT 电视专版 · 32 位](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.9.0/Lanbo-Live-v2.9.0-AFTKRT.apk) | 仅供 Amazon AFTKRT（karat，Android API 30）使用，含后台清理 | 31.8 MB |
-| [64 位通用版 · arm64-v8a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.9.0/Lanbo-Live-v2.9.0-arm64-v8a.apk) | 64 位 ARM 系统的手机、平板、电视或盒子 | 35.2 MB |
-| [32 位通用版 · armeabi-v7a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.9.0/Lanbo-Live-v2.9.0-armeabi-v7a.apk) | 32 位 ARM 系统的手机、平板、电视或盒子 | 31.8 MB |
+| [AFTKRT 电视专版 · 32 位](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.9.1/Lanbo-Live-v2.9.1-AFTKRT.apk) | 仅供 Amazon AFTKRT（karat，Android API 30）使用，含后台清理 | 31.9 MB |
+| [64 位通用版 · arm64-v8a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.9.1/Lanbo-Live-v2.9.1-arm64-v8a.apk) | 64 位 ARM 系统的手机、平板、电视或盒子 | 35.2 MB |
+| [32 位通用版 · armeabi-v7a](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.9.1/Lanbo-Live-v2.9.1-armeabi-v7a.apk) | 32 位 ARM 系统的手机、平板、电视或盒子 | 31.9 MB |
 
-升级请覆盖安装，保留节目源和设置。通用版支持 Android 6.0 及以上。按系统 ABI 选包，64 位处理器运行 32 位系统时选 32 位包。三个包使用相同包名和签名，只需安装一个。可下载 [SHA-256 校验文件](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.9.0/SHA256SUMS.txt) 核对文件。
+升级请覆盖安装，保留节目源和设置。通用版支持 Android 6.0 及以上。按系统 ABI 选包，64 位处理器运行 32 位系统时选 32 位包。三个包使用相同包名和签名，只需安装一个。可下载 [SHA-256 校验文件](https://github.com/aiyou1124/Lanbo-Live/releases/download/v2.9.1/SHA256SUMS.txt) 核对文件。
 
 > **AFTKRT 用户请注意**　电视专版额外申请应用查询与后台进程清理权限，默认开启清理。请在「性能与网络 → 保留名单」中勾选需要保留的下载、投屏或通知应用。盒子重启后无需电脑即可使用原生清理。强制停止模式依赖另行启动的 ADB 助手。其他电视请选择通用版。
+
+## v2.9.1 · 局域网管理与待机唤醒恢复
+
+打开 **设置 → 局域网管理**，手机扫描二维码，电脑使用屏幕上的 HTTP 地址。升级后请刷新已打开的管理网页。点击网页右上角连接状态，可查看请求耗时、近期访问记录或立即重连。
+
+电视端进入 **记录与设置**，查看网络接口、Wi-Fi 保活状态、外部 TCP 连接时间和自检记录。手机超时时，先记下时间，避免立即重启盒子后丢失现场。
+
+| 看到的现象 | 下一步 |
+| --- | --- |
+| 本机正常，手机访问时未出现新连接 | 核对手机实际 IP、当前二维码和无线网络的设备互访设置。电脑也可能产生连接，时间只能辅助判断。 |
+| 收到 HTTPS 请求 | 使用电视显示的 `http://` 地址，当前端口不提供 HTTPS。 |
+| 接口超时或本机 HTTP 未响应 | 等待自动恢复，或点击「恢复连接」。服务重建会让浏览器短暂重连。 |
+| 网关未响应，但页面可用 | 部分网关不回应探测，不会只因这一项触发重启。 |
+
+[查看 v2.9.1 发布说明](docs/RELEASE-v2.9.1.md)
 
 ## v2.9.0 · 晚高峰播放与智能线路切换
 

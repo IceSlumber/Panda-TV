@@ -138,7 +138,7 @@ final class Sheets {
    return new View[]{close,row.getChildAt(0),row.getChildAt(1),row.getChildAt(2),body.getChildAt(5)};
   }
   LinearLayout tools=(LinearLayout)body.getChildAt(2);
-  return new View[]{close,tools.getChildAt(0),tools.getChildAt(1),tools.getChildAt(2)};
+  return new View[]{close,tools.getChildAt(0),tools.getChildAt(1),tools.getChildAt(2),tools.getChildAt(3)};
  }
  void enterBody(){
   View[] v=actions();
@@ -239,13 +239,15 @@ final class Sheets {
   }else{
    LinearLayout row=layout(true);space(body,row,5);
    LinearLayout text=layout(false);text.setGravity(Gravity.CENTER_VERTICAL);slot(row,text,0);
-   TextView scan=label("同一网络扫码连接",16,true);scan.setTextColor(a.mint);a.add(text,scan,30,0);
-   a.lanAddress=label(a.lanStatus,13,false);a.add(text,a.lanAddress,80,3);
+   row.setPadding(dp(10),dp(4),dp(8),dp(4));row.setBackground(a.bg(0xff102b40));
+   TextView scan=label("扫码管理  ·  手机与电脑",16,true);scan.setTextColor(a.mint);a.add(text,scan,30,0);
+   a.lanAddress=label(a.lanStatus,13,false);a.add(text,a.lanAddress,87,3);
    a.qr=new ImageView(a);row.addView(a.qr,dp(128),dp(128));code(a);
    TextView result=label("同一网络内的设备均可控制播放器，请使用可信网络。",12,false);
    LinearLayout tools=layout(true);a.add(body,tools,37,3);
    slot(tools,btn("检测连接",()->a.testLan(result)),0);
    slot(tools,btn("恢复连接",()->{result.setText("正在刷新连接，若仍超时请到网络设置重连 Wi-Fi");a.restartLan();}),7);
+   slot(tools,btn("记录与设置",()->fromSettings(3).lanOptions()),6);
    slot(tools,btn("网络设置",()->{
     for(String action:new String[]{android.provider.Settings.ACTION_WIFI_SETTINGS,
         android.provider.Settings.ACTION_WIRELESS_SETTINGS,android.provider.Settings.ACTION_SETTINGS}){
@@ -258,6 +260,68 @@ final class Sheets {
   String[] tips={"上、下切换全局与当前频道，按确定应用","切换解码方式会重新加载，查看诊断不影响播放","管理频道订阅、节目单和七天回看","请勿将管理端口开放到公网"};
   TextView tip=label(tips[k],12,false);tip.setSingleLine();tip.setGravity(Gravity.CENTER);
   if(a.root.getHeight()>=dp(370))a.add(body,tip,22,6);
+ }
+ void lanOptions(){
+  pad();title(root,"局域网  ·  连接与恢复");
+  LanGuard guard=a.lanGuard;
+  TextView info=label(guard.info(),13,false);a.add(root,info,48,3);
+  String[] keys={"lock","repair","gateway","peers"};
+  String[] labels={"电视 Wi-Fi 保活","连续自检失败后恢复服务","低频网关检测","唤醒时联系近期设备"};
+  for(int i=0;i<4;i+=2){
+   LinearLayout line=layout(true);a.add(root,line,36,0);
+   for(int k=i;k<i+2;k++){
+    String key=keys[k];
+    CheckBox box=new CheckBox(a);box.setText(labels[k]);box.setTextSize(13);box.setTextColor(light);
+    box.setChecked(guard.option(key));
+    box.setOnCheckedChangeListener((v,on)->{
+     a.prefs.edit().putBoolean("lan."+key,on).apply();
+     if(key.equals("lock")&&!on)guard.release();
+     guard.checkNow();
+    });slot(line,box,0);
+   }
+  }
+  a.add(root,label("近期设备探测默认关闭，仅联系近 15 分钟访问过的同网段地址。",12,false),26,2);
+  TextView details=label("",13,false);details.setLineSpacing(dp(3),1);
+  ScrollView scroll=new ScrollView(a);scroll.setFocusable(true);scroll.setBackground(a.bg(0xff10273c));
+  scroll.setPadding(dp(12),dp(8),dp(12),dp(8));scroll.addView(details);space(root,scroll,6);
+  Runnable update=()->{
+   Remote r=a.remote;
+   LanGuard.Link link=guard.link;
+   String gw=link!=null&&link.gateway!=null?link.gateway.getHostAddress():"—";
+   String signal="";
+   if(link!=null&&link.wifi)try{
+    int db=a.getApplicationContext().getSystemService(android.net.wifi.WifiManager.class).getConnectionInfo().getRssi();
+    if(db<0&&db>-127)signal=" · "+db+" dBm";
+   }catch(Exception ignored){}
+   info.setText(guard.info()+signal);
+   String banner="网关 "+gw+" · "+(guard.option("gateway")?guard.gatewayState:"检测已关闭")+" · 自动恢复 "+guard.rebuilds+" 次";
+   details.setText(banner+"\n正在读取访问记录…");
+   guard.probes.execute(()->{
+    StringBuilder text=new StringBuilder(banner);
+    try{
+     if(r==null)throw new java.io.IOException();
+     org.json.JSONObject data=new org.json.JSONObject(LanGuard.fetch(r,"/lan?detail"));
+     org.json.JSONArray peers=data.getJSONArray("peers");
+     text.append("\n近 30 分钟  ").append(peers.length()).append(" 个地址 · 实时通知 ").append(data.optInt("push")).append(" 路");
+     long tcp=data.optLong("tcp",-1);
+     text.append("\n最后收到外部 TCP 连接  ").append(tcp<0?"暂无":tcp+" 秒前");
+     for(int i=0;i<peers.length();i++){
+      org.json.JSONObject c=peers.getJSONObject(i);
+      text.append("\n").append(c.optBoolean("mobile")?"移动端  ":"浏览器  ").append(c.optString("ip")).append("  ·  ").append(c.optLong("age")).append(" 秒前");
+     }
+     text.append("\n\n服务记录");
+     org.json.JSONArray events=data.getJSONArray("events");
+     for(int i=0;i<events.length();i++)text.append("\n").append(events.optString(i));
+    }catch(Exception ex){text.append("\n服务暂不可达，请尝试恢复连接");}
+    try{
+     org.json.JSONArray logs=guard.log.report(true,true).getJSONArray("events");
+     text.append("\n\n网络记录");
+     for(int i=0;i<logs.length();i++)text.append("\n").append(logs.optString(i));
+    }catch(Exception ignored){}
+    a.lanHandler.post(()->{if(dialog.isShowing())details.setText(text.toString());});
+   });
+  };
+  a.add(root,btn("刷新诊断记录",update),36,6);show(620,430,false);update.run();
  }
  static void code(Main a){
   if(a.qr==null)return;
