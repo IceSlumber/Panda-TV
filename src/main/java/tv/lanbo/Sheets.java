@@ -17,6 +17,17 @@ final class Sheets {
  LinearLayout tabs,body;
  final int ink=0xff081827,light=0xfff2f9ff;
  int selected;
+ Runnable parent;
+ Sheets child(Runnable back){
+  Sheets next=new Sheets(a);next.parent=back;return next;
+ }
+ Sheets fromSettings(int action){
+  int tab=selected;
+  return child(()->new Sheets(a).settings(false,tab,action));
+ }
+ void leave(){
+  if(parent==null)dialog.dismiss();else dialog.cancel();
+ }
  Sheets(Main m){
   a=m;dialog=new Dialog(a,android.R.style.Theme_Material_NoActionBar_Fullscreen);
   root=layout(false);
@@ -50,7 +61,7 @@ final class Sheets {
  void show(int width,int height,boolean edit){
   if(a.settingsDialog!=null)a.settingsDialog.dismiss();
   a.settingsDialog=dialog;
-  FrameLayout wrap=new FrameLayout(a);wrap.setBackgroundColor(0x89010810);wrap.setOnClickListener(v->dialog.dismiss());
+  FrameLayout wrap=new FrameLayout(a);wrap.setBackgroundColor(0x89010810);wrap.setOnClickListener(v->leave());
   root.setClickable(true);root.setFocusable(false);wrap.setFocusable(false);
   int w=Math.min(dp(width),a.root.getWidth()-dp(26)),h=Math.min(dp(height),a.root.getHeight()-dp(22));
   FrameLayout.LayoutParams base=new FrameLayout.LayoutParams(w,h,Gravity.CENTER);
@@ -61,23 +72,27 @@ final class Sheets {
   window.getDecorView().setSystemUiVisibility(5894);
   if(edit)window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
   dialog.setOnDismissListener(d->{if(a.settingsDialog==dialog){a.settingsDialog=null;a.reverseButton=null;a.lanAddress=null;a.qr=null;}a.full();});
+  if(parent!=null)dialog.setOnCancelListener(d->{
+   if(a.active&&!a.quitting&&a.settingsDialog==dialog)parent.run();
+  });
   dialog.show();window.setLayout(-1,-1);
  }
  void title(LinearLayout box,String name){
   LinearLayout head=layout(true);slot(head,label(name,21,true),0);
-  head.addView(btn("关闭",dialog::dismiss),dp(62),dp(32));a.add(box,head,36,0);
+  head.addView(btn(parent==null?"关闭":"返回",this::leave),dp(62),dp(32));a.add(box,head,36,0);
  }
  void settings(){settings(false);}
- void settings(boolean local){
+ void settings(boolean local){settings(local,0,-1);}
+ void settings(boolean local,int initial,int restore){
   LinearLayout content=layout(true);root.addView(content,-1,-1);
   tabs=layout(false);tabs.setPadding(dp(13),dp(15),dp(13),dp(16));tabs.setBackgroundColor(0x77061625);
-  content.addView(tabs,dp(158),-1);
-  body=layout(false);body.setPadding(dp(20),dp(14),dp(20),dp(17));slot(content,body,0);
+  content.addView(tabs,dp(168),-1);
+  body=layout(false);body.setPadding(dp(22),dp(16),dp(22),dp(14));slot(content,body,0);
   LinearLayout brand=layout(false);
   TextView logo=label(" 蓝波直播",20,true);logo.setTextColor(a.mint);a.add(brand,logo,27,0);
   TextView version=label("  v"+BuildConfig.VERSION_NAME,12,false);
   version.setSingleLine();a.add(brand,version,18,0);a.add(tabs,brand,45,0);
-  String[] choices={"画面比例","mpv 解码","节目源","局域网管理"};
+  String[] choices={"画面比例","播放与缓存","节目源与回看","局域网管理"};
   for(int j=0;j<choices.length;j++){
    int k=j;TextView tab=btn(choices[j],()->{if(selected!=k)page(k);enterBody();});
    tab.setOnFocusChangeListener((v,f)->{if(f&&selected!=k)page(k);styleTab(tab,k,f);});
@@ -85,12 +100,14 @@ final class Sheets {
   }
   TextView reverse=btn(a.reverseLabel(),()->a.setReverseTune(!a.reverseTune()));
   reverse.setTextSize(14);space(tabs,reverse,6);
-  TextView quit=btn("彻底退出",()->new Sheets(a).confirmExit());
+  TextView quit=btn("彻底退出",()->fromSettings(-2).confirmExit());
   quit.setTextSize(15);space(tabs,quit,6);
-  page(0);
+  page(initial);
+  tabs.getChildAt(restore==-2?6:initial+1).requestFocus();
   dialog.setOnKeyListener((d,key,e)->navigate(key,e));
-  show(700,336,false);a.reverseButton=reverse;
-  tabs.getChildAt(1).requestFocus();
+  show(730,366,false);a.reverseButton=reverse;
+  tabs.getChildAt(restore==-2?6:initial+1).requestFocus();
+  if(restore>=0)actions()[restore].requestFocus();
   if(local&&actions().length==14)actions()[8+a.localAspect()].requestFocus();
  }
  void confirmExit(){
@@ -98,7 +115,7 @@ final class Sheets {
   a.add(root,label("彻底退出蓝波直播？",20,true),36,0);
   a.add(root,label("将停止播放、预览和局域网管理，保留订阅和设置。",14,false),47,4);
   LinearLayout buttons=layout(true);a.add(root,buttons,42,10);
-  TextView cancel=btn("取消",dialog::dismiss);
+  TextView cancel=btn("取消",this::leave);
   slot(buttons,cancel,0);
   slot(buttons,btn("彻底退出",a::exitApp),8);
   show(460,184,false);cancel.requestFocus();
@@ -137,7 +154,7 @@ final class Sheets {
    if(tab>=5){
     if(key==19)tabs.getChildAt(tab-1).requestFocus();
     else if(key==20&&tab+1<tabs.getChildCount())tabs.getChildAt(tab+1).requestFocus();
-    else if(key==22)enterBody();
+    else if(key==22)tabs.getChildAt(selected+1).requestFocus();
     return true;
    }
    if(key==20&&selected==3){tabs.getChildAt(5).requestFocus();return true;}
@@ -182,14 +199,17 @@ final class Sheets {
  }
  void styleTab(TextView t,int k,boolean focus){
   GradientDrawable g=a.bg(focus?a.mint:selected==k?0xff18464b:Color.TRANSPARENT);
+  g.setCornerRadius(dp(12));
+  if(!focus&&selected==k)g.setStroke(dp(1),0xff306e73);
+  t.setTypeface(focus||selected==k?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
   t.setTextColor(focus?ink:selected==k?a.mint:0xffb9ccdf);t.setBackground(g);
  }
  void page(int k){
   selected=k;body.removeAllViews();a.lanAddress=null;a.qr=null;
   for(int j=0;j<4;j++){TextView t=(TextView)tabs.getChildAt(j+1);styleTab(t,j,t.hasFocus());}
-  title(body,new String[]{"全局画面比例","mpv 解码","节目源与节目表","局域网管理"}[k]);
+  title(body,new String[]{"全局画面比例","播放与缓存","节目源与回看","局域网管理"}[k]);
   if(k==0){
-   a.add(body,label("适用于所有跟随全局的频道",13,false),23,1);
+   a.add(body,label("下方可为当前频道单独设置比例",13,false),23,1);
    options(body,false);
    if(!a.channels.isEmpty()){
     LinearLayout current=layout(true);
@@ -200,22 +220,22 @@ final class Sheets {
     note.setGravity(Gravity.CENTER);a.add(body,note,25,6);
    }
   }else if(k==1){
-   TextView desc=label(a.audioInfo(),13,false);desc.setMaxLines(2);a.add(body,desc,43,3);
+   TextView desc=label("解码器    "+a.audioInfo(),13,false);desc.setMaxLines(2);a.add(body,desc,43,3);
    String[] names={"软件解码","兼容硬解 · 复制模式","自动硬解 · 优先"};
    for(int j=2;j>=0;j--){int m=j;boolean chosen=a.mode()==j;
-    space(body,button(a,names[j]+(chosen?"   ✓":""),chosen,()->{dialog.dismiss();a.setMode(m);}),7);}
-   space(body,btn("直播缓存   ·   "+new String[]{"标准 · 4 路","加大 · 6 路","最大 · 8 路","关闭"}[a.cacheMode()]+"    ›",()->new Sheets(a).liveCache()),6);
-   space(body,btn("性能与网络   ·   播放诊断",()->new Sheets(a).performance()),6);
+    space(body,button(a,names[j]+(chosen?"   ✓":""),chosen,()->{dialog.dismiss();if(!chosen)a.setMode(m);}),7);}
+   space(body,btn("直播缓存   ·   "+new String[]{"标准 · 4 路","加大 · 6 路","最大 · 8 路","关闭"}[a.cacheMode()]+"    ›",()->fromSettings(4).liveCache()),6);
+   space(body,btn("播放诊断与网络优化    ›",()->fromSettings(5).performance()),6);
   }else if(k==2){
    TextView source=label(a.sources.label()+"   ·   "+a.channels.size()+" 个频道",14,false);
    source.setSingleLine();source.setEllipsize(android.text.TextUtils.TruncateAt.END);a.add(body,source,32,4);
    LinearLayout row=layout(true);space(body,row,6);
-   slot(row,btn("管理节目源",()->new Sheets(a).library()),0);
+   slot(row,btn("管理节目源",()->fromSettings(1).library()),0);
    slot(row,btn("本地文件",()->{dialog.dismiss();a.file();}),7);
    slot(row,btn("刷新订阅",()->{dialog.dismiss();a.refresh();}),7);
    a.add(body,label("电子节目表",16,true),26,12);
    a.add(body,label(a.epg.status(),13,false),28,1);
-   space(body,btn("节目表设置与七天回看",()->new Sheets(a).epgSettings()),5);
+   space(body,btn("节目表设置与七天回看",()->fromSettings(4).epgSettings()),5);
   }else{
    LinearLayout row=layout(true);space(body,row,5);
    LinearLayout text=layout(false);text.setGravity(Gravity.CENTER_VERTICAL);slot(row,text,0);
@@ -235,13 +255,20 @@ final class Sheets {
    }),7);
    a.add(body,result,29,1);
   }
+  String[] tips={"上、下切换全局与当前频道，按确定应用","切换解码方式会重新加载，查看诊断不影响播放","管理频道订阅、节目单和七天回看","请勿将管理端口开放到公网"};
+  TextView tip=label(tips[k],12,false);tip.setSingleLine();tip.setGravity(Gravity.CENTER);
+  if(a.root.getHeight()>=dp(370))a.add(body,tip,22,6);
  }
  static void code(Main a){
-  if(a.qr==null)return;a.qr.setImageBitmap(null);if(a.remote==null||!a.remote.ready())return;
+  if(a.qr==null)return;
+  if(a.remote==null||!a.remote.ready()){a.qr.setImageBitmap(null);a.qr.setTag(null);return;}
+  String host=a.remote.host;
+  if(host.equals(a.qr.getTag()))return;
   try{
-   BitMatrix bits=new QRCodeWriter().encode("http://"+a.remote.host+"/",BarcodeFormat.QR_CODE,384,384);
-   int[] pixels=new int[384*384];for(int i=0;i<pixels.length;i++)pixels[i]=bits.get(i%384,i/384)?0xff091c2a:Color.WHITE;
-   a.qr.setImageBitmap(Bitmap.createBitmap(pixels,384,384,Bitmap.Config.ARGB_8888));
+   int side=Math.min(256,a.dp(128));
+   BitMatrix bits=new QRCodeWriter().encode("http://"+host+"/",BarcodeFormat.QR_CODE,side,side);
+   int[] pixels=new int[side*side];for(int i=0;i<pixels.length;i++)pixels[i]=bits.get(i%side,i/side)?0xff091c2a:Color.WHITE;
+   a.qr.setImageBitmap(Bitmap.createBitmap(pixels,side,side,Bitmap.Config.RGB_565));a.qr.setTag(host);
   }catch(Exception ignored){}
  }
  void options(LinearLayout parent,boolean local){
@@ -280,11 +307,12 @@ final class Sheets {
   TextView now=label("",17,true),rates=label("",13,false),scale=label("",12,false);
   now.setTextColor(a.mint);
   a.add(stats,now,28,0);a.add(stats,rates,25,0);
+  TextView lanes=label("",12,false);a.add(stats,lanes,22,0);
   ReserveChart chart=new ReserveChart(a);space(stats,chart,5);
   a.add(stats,scale,21,4);
   TextView hint=label("切换档位将重载直播。读取速度为估算值，分片间隔可能保留上次读数。",12,false);
   a.add(root,hint,27,4);
-  show(700,352,false);focus.requestFocus();
+  show(700,374,false);focus.requestFocus();
   now.post(new Runnable(){public void run(){
    if(!dialog.isShowing())return;
    long t=android.os.SystemClock.elapsedRealtime();
@@ -295,6 +323,7 @@ final class Sheets {
    boolean fresh=live&&last!=null&&t-last.time<4000&&last.time>=g.startAt;
    int goal=live?g.ahead:0;
    now.setText(!live?"仅用于直播":"当前可播 "+(fresh?StreamGuard.precise(last.values[1]," 秒"):"—")+"    ·    "+(goal>0?"目标 "+goal+" 秒":"预读关闭"));
+   lanes.setText(live?g.parallelInfo():"");
    rates.setText("实时读取 "+(fresh?StreamGuard.precise(last.values[3]," Mbps"):"—")+"    视频码率 "+(fresh?StreamGuard.precise(last.values[2]," Mbps"):"—"));
    if(!live)points.clear();
    chart.update(points,t,goal);
@@ -302,9 +331,29 @@ final class Sheets {
    now.postDelayed(this,1000);
   }});
  }
+ void keepApps(){
+  pad();title(root,"后台保留名单");
+  a.add(root,label("勾选后自动保存。系统、桌面、输入法、无障碍和 VPN 始终受保护。",13,false),30,4);
+  a.add(root,label("未勾选的后台应用可能停止下载、投屏和通知。",13,false),24,0);
+  ScrollView scroll=new ScrollView(a);space(root,scroll,8);
+  LinearLayout list=layout(false);scroll.addView(list);
+  android.content.pm.PackageManager pm=a.getPackageManager();
+  java.util.Set<String> saved=a.cleanup.keep();
+  for(android.content.pm.ApplicationInfo app:pm.getInstalledApplications(0)){
+   if(!a.cleanup.eligible(app))continue;
+   String pkg=app.packageName;
+   boolean locked=a.cleanup.protectedRole(pkg);
+   CheckBox b=new CheckBox(a);b.setTextSize(14);b.setTextColor(locked?a.muted:light);
+   b.setText(app.loadLabel(pm)+"   ·   "+pkg+(locked?"   始终保留":""));
+   b.setChecked(locked||saved.contains(pkg));b.setEnabled(!locked);
+   if(!locked)b.setOnCheckedChangeListener((v,on)->a.cleanup.keep(pkg,on));
+   a.add(list,b,46,3);
+  }
+  show(640,392,false);
+ }
  void performance(){
   pad();title(root,"性能与网络");
-  TextView stats=label("",12,false);a.add(root,stats,130,4);
+  TextView stats=label("",12,false);a.add(root,stats,146,4);
   String[] keys={"resilient","reconnect","backupLine","weakHd"};
   String[] labels={"动态缓冲（低余量短时 0.95×）","直播断流自动恢复","断流后尝试同台备用线路","超高清频繁卡顿时切换同台高清"};
   for(int i=0;i<keys.length;i++){
@@ -316,7 +365,20 @@ final class Sheets {
    });
    a.add(root,box,33,0);
   }
-  show(580,342,false);
+  boolean fire=a.cleanup!=null&&TvCleanup.supported(a);
+  TextView detail=fire?label(a.cleanup.summary(),12,false):null;
+  if(fire){
+   CheckBox box=new CheckBox(a);box.setTextColor(a.mint);box.setText("打开蓝波时全局清理后台");
+   box.setChecked(a.cleanup.enabled());
+   box.setOnCheckedChangeListener((v,on)->{
+    a.cleanup.enable(on);detail.setText(a.cleanup.summary());
+   });
+   LinearLayout cleanRow=layout(true);a.add(root,cleanRow,38,3);
+   slot(cleanRow,box,0);
+   cleanRow.addView(btn("保留名单",()->child(()->child(parent).performance()).keepApps()),dp(130),-1);
+   detail.setPadding(dp(8),0,0,0);a.add(root,detail,26,0);
+  }
+  show(fire?640:580,fire?432:358,false);
   Runnable update=new Runnable(){
    long wall=android.os.SystemClock.elapsedRealtime(),cpu=android.os.Process.getElapsedCpuTime();
    public void run(){
@@ -326,6 +388,7 @@ final class Sheets {
     long heap=(r.totalMemory()-r.freeMemory()+android.os.Debug.getNativeHeapAllocatedSize())/1048576;
     String usage=t-wall<500?"采集中":(100*(n-cpu)/(t-wall))+"%";
     stats.setText((a.player==null?"等待播放":a.player.guard.diagnostics())+"\n进程 CPU（单核 100%） "+usage+"   ·   Java 与原生堆 "+heap+" MiB");
+    if(fire)detail.setText(a.cleanup.summary());
     wall=t;cpu=n;stats.postDelayed(this,2000);
    }
   };
@@ -347,16 +410,16 @@ final class Sheets {
    use.setEllipsize(android.text.TextUtils.TruncateAt.END);slot(row,use,0);
    if(current)focus=use;
    row.addView(new View(a),dp(7),1);
-   row.addView(btn("编辑",()->new Sheets(a).editSource(e)),dp(68),-1);
+   row.addView(btn("编辑",()->child(()->child(parent).library()).editSource(e)),dp(68),-1);
    row.addView(new View(a),dp(7),1);
    TextView del=btn("删除",()->new android.app.AlertDialog.Builder(a).setTitle("删除节目源？").setMessage(e.name)
     .setNegativeButton("取消",null).setPositiveButton("删除",(d,v)->{
-     try{a.sources.remove(e);new Sheets(a).library();}catch(IllegalArgumentException ex){a.toast(ex.getMessage());}
+     try{a.sources.remove(e);child(parent).library();}catch(IllegalArgumentException ex){a.toast(ex.getMessage());}
     }).show());
    del.setEnabled(!current);del.setAlpha(current?.38f:1);row.addView(del,dp(68),-1);
   }
   if(list.getChildCount()==0)a.add(list,label("保存订阅或直播链接后，可在这里切换。",14,false),48,0);
-  TextView add=button(a,"＋ 添加节目源",true,()->new Sheets(a).editSource(null));
+  TextView add=button(a,"＋ 添加节目源",true,()->child(()->child(parent).library()).editSource(null));
   a.add(root,add,42,9);show(584,324,false);(focus==null?add:focus).requestFocus();
  }
  EditText field(String hint,String text,boolean uri){
@@ -371,13 +434,13 @@ final class Sheets {
   CheckBox direct=new CheckBox(a);direct.setText("单路直播地址（非频道列表）");direct.setTextColor(light);
   direct.setChecked(old!=null&&old.direct);a.add(root,direct,38,5);
   LinearLayout row=layout(true);a.add(root,row,42,7);
-  slot(row,btn("返回列表",()->new Sheets(a).library()),0);
+  slot(row,btn("返回列表",parent==null?()->new Sheets(a).library():this::leave),0);
   for(int i=0;i<2;i++){
    boolean use=i==1;
    slot(row,button(a,use?"保存并切换":"仅保存",use,()->{
     try{
      Sources.Entry saved=a.sources.save(old==null?"":old.id,name.getText().toString(),link.getText().toString(),direct.isChecked(),use);
-     if(use){a.sources.use(saved);dialog.dismiss();}else new Sheets(a).library();
+     if(use){a.sources.use(saved);dialog.dismiss();}else leave();
     }catch(IllegalArgumentException ex){a.toast(ex.getMessage());}
    }),7);
   }
@@ -398,20 +461,20 @@ final class Sheets {
    LinearLayout row=layout(true);a.add(list,row,44,5);
    TextView use=button(a,(active?"首选 · ":"")+e.name,active,()->{
     if(e!=gs.current())gs.select(e,a.epg.auto(),a.epg.backup());
-    new Sheets(a).epgSettings();
+    leave();
    });
    use.setEllipsize(android.text.TextUtils.TruncateAt.END);slot(row,use,0);
    if(active)focus=use;
    if(gs.builtin(e))continue;
-   row.addView(btn("编辑",()->new Sheets(a).editGuide(e)),dp(68),-1);
+   row.addView(btn("编辑",()->child(()->child(parent).guideLibrary()).editGuide(e)),dp(68),-1);
    if(!active)row.addView(btn("删除",()->new android.app.AlertDialog.Builder(a).setTitle("删除节目表源？").setMessage(e.name)
     .setNegativeButton("取消",null).setPositiveButton("删除",(d,v)->{
-     try{gs.remove(e);new Sheets(a).guideLibrary();}catch(IllegalArgumentException ex){a.toast(ex.getMessage());}
+     try{gs.remove(e);child(parent).guideLibrary();}catch(IllegalArgumentException ex){a.toast(ex.getMessage());}
     }).show()),dp(68),-1);
   }
   LinearLayout bar=layout(true);a.add(root,bar,42,9);
-  slot(bar,btn("返回设置",()->new Sheets(a).epgSettings()),0);
-  slot(bar,button(a,"＋ 添加节目表源",true,()->new Sheets(a).editGuide(null)),6);
+  slot(bar,btn("返回设置",this::leave),0);
+  slot(bar,button(a,"＋ 添加节目表源",true,()->child(()->child(parent).guideLibrary()).editGuide(null)),6);
   show(584,330,false);if(focus!=null)focus.requestFocus();
  }
  void editGuide(Sources.Entry old){
@@ -419,14 +482,14 @@ final class Sheets {
   EditText name=field("节目表名称",old==null?"":old.name,false);
   EditText link=field("XMLTV · https://…  支持 XML 或 XML.GZ",old==null?"":old.url,true);
   LinearLayout bar=layout(true);a.add(root,bar,42,12);
-  slot(bar,btn("返回列表",()->new Sheets(a).guideLibrary()),0);
+  slot(bar,btn("返回列表",this::leave),0);
   boolean active=old==a.epg.sources.current();
   for(int i=0;i<2;i++){
    boolean use=i==1;if(active&&!use)continue;
    slot(bar,button(a,active?"保存并更新":use?"保存并切换":"仅保存",use,()->{
     try{
      a.epg.sources.save(old==null?"":old.id,name.getText().toString(),link.getText().toString(),use);
-     new Sheets(a).guideLibrary();
+     leave();
     }catch(IllegalArgumentException ex){a.toast(ex.getMessage());}
    }),6);
   }
@@ -436,7 +499,7 @@ final class Sheets {
   pad();title(root,"节目表设置");
   Epg g=a.epg;ScrollView sv=new ScrollView(a);space(root,sv,5);LinearLayout l=layout(false);sv.addView(l);
   TextView summary=label("",13,false);a.add(l,summary,40,0);
-  TextView sources=btn("首选节目表源   ·   "+g.sources.current().name+"    ›",()->new Sheets(a).guideLibrary());
+  TextView sources=btn("首选节目表源   ·   "+g.sources.current().name+"    ›",()->child(()->child(parent).epgSettings()).guideLibrary());
   sources.setEllipsize(android.text.TextUtils.TruncateAt.END);a.add(l,sources,44,3);
   LinearLayout switches=layout(true);a.add(l,switches,41,2);
   CheckBox auto=new CheckBox(a),fallback=new CheckBox(a);
@@ -445,7 +508,7 @@ final class Sheets {
   a.add(l,label("备用源补齐缺台   宝儿 EPG → epg.pw（跳过主源）",13,false),25,0);
   LinearLayout bar=layout(true);a.add(root,bar,40,6);
   slot(bar,btn("清除缓存",()->{g.clear();a.toast("已清除节目表缓存");}),0);
-  slot(bar,btn("七天回看",()->{if(!a.channels.isEmpty())new Sheets(a).schedule(a.pos,1);}),6);
+  slot(bar,btn("七天回看",()->{if(!a.channels.isEmpty())child(()->child(parent).epgSettings()).schedule(a.pos,1);}),6);
   slot(bar,button(a,"保存并更新",true,()->{
    try{g.sources.select(g.sources.current(),auto.isChecked(),fallback.isChecked());summary.setText("正在更新…");}
    catch(IllegalArgumentException ex){a.toast(ex.getMessage());}
@@ -464,12 +527,12 @@ final class Sheets {
   a.add(root,label("Unix 秒用 {start} 和 {end}，北京时间用 {startCN} 和 {endCN}。",12,false),26,4);
   a.add(root,label("以 ? 开头可追加参数。节目单不含录像，需直播服务商支持。",12,false),24,0);
   LinearLayout bar=layout(true);a.add(root,bar,40,6);
-  slot(bar,btn("取消",()->new Sheets(a).schedule(index,day)),0);
+  slot(bar,btn("取消",this::leave),0);
   slot(bar,button(a,"保存",true,()->{
    try{
     String d=days.getText().toString();
     a.saveReplay(index,rule.getText().toString(),d.matches("[1-7]")?Integer.parseInt(d):0);
-    new Sheets(a).schedule(index,day);
+    leave();
    }catch(IllegalArgumentException ex){a.toast(ex.getMessage());}
   }),7);
   show(610,326,true);
@@ -512,8 +575,8 @@ final class Sheets {
    });slot(days,day,i==0?0:4);
   }
   LinearLayout bar=layout(true);a.add(root,bar,38,2);
-  slot(bar,btn("节目表设置",()->new Sheets(a).epgSettings()),0);
-  slot(bar,btn("回看设置",()->new Sheets(a).replaySettings(index,selected[0])),6);
+  slot(bar,btn("节目表设置",()->child(()->child(parent).schedule(index,selected[0])).epgSettings()),0);
+  slot(bar,btn("回看设置",()->child(()->child(parent).schedule(index,selected[0])).replaySettings(index,selected[0])),6);
   slot(bar,btn("刷新节目表",()->{if(selected[0]==0)g.refresh(true);else{g.historyAttempt=0;g.history();}update.run();}),6);
   slot(bar,button(a,"观看直播",true,()->{dialog.dismiss();a.play(index);}),6);
   show(650,420,false);observe(update);days.getChildAt(offset).performClick();days.getChildAt(offset).requestFocus();

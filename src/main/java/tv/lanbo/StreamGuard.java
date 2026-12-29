@@ -143,9 +143,12 @@ final class StreamGuard {
   applied=level;limit=mb;highApplied=high;
   Log.i("LanboGuard","tier="+level+" limit="+mb+" MiB ahead="+seconds);
  }
- void trim(){
-  if(p.pipe!=null)p.pipe.parallel=1;
-  policy.trim(now());holdUntil=now()+6000;apply();
+ void trim(int level){
+  long t=now();
+  policy.trim(t,level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
+  if(p.pipe!=null)p.pipe.tune(t,policy,false);
+  Log.i("LanboGuard","memory level="+level+" cap="+policy.pressureMiB(t));
+  holdUntil=t+6000;apply();
  }
  void resumedBuffer(){
   waitingSince=0;drainedBeforePause=initialWait=false;
@@ -209,11 +212,7 @@ final class StreamGuard {
    double cur=value("time-pos");
    double previous=buffer;
    buffer=value("demuxer-cache-duration");
-   if(p.pipe!=null){
-    int target=BufferPolicy.reserve(a.cacheMode());
-    if(t<policy.trimUntil||target==0||buffer>=target)p.pipe.parallel=1;
-    else if(buffer<target-1)p.pipe.parallel=p.pipe.lanes;
-   }
+   if(p.pipe!=null)p.pipe.tune(t,policy,ahead>0&&buffer>=ahead);
    double rate=value("video-bitrate");
    if(a.replaying==null&&enabled())policy.observe(0,0,rate);
    if(policy.heavy&&p.currentUrl!=null&&p.probe==ProbePolicy.Mode.QUICK)p.probes.reject(p.currentUrl);
@@ -239,7 +238,7 @@ final class StreamGuard {
    if(adaptive&&!initialWait&&t-startAt>2500)
     reserveEntered=policy.reserve(previous,buffer,flow,p.buffering);
    if(!adaptive)policy.resetReserve();
-   a.trace.sample(t,cur,buffer,rate,speed,drops,p.buffering,t-tuneAt,limit,applied,flow,earlyProtection,skew,policy.protect,a.replaying==null?ahead:-1);
+   a.trace.sample(t,cur,buffer,rate,speed,drops,p.buffering,t-tuneAt,limit,applied,flow,earlyProtection,skew,policy.protect,a.replaying==null?ahead:-1,parallelInfo());
    if(lastSample!=0&&t-startAt>4000&&t-lastTraceIssue>8000&&!p.buffering&&elapsed<=3000){
     String issue=null;
     if(drops-lastDrops>=5)issue="掉帧增加";
@@ -361,6 +360,12 @@ final class StreamGuard {
   if(waiting){p.ui.removeCallbacks(retry);p.ui.post(retry);}
   else if(p.currentUrl!=null){p.ui.removeCallbacks(check);p.ui.postDelayed(check,1500);}
  }
+ String parallelInfo(){
+  LivePipe l=p.pipe;
+  if(waiting)return "等待重连 · 将重新探测多路";
+  if(l==null)return "直连 · "+p.directReason;
+  return "并发 "+l.active+"/"+l.lanes+" · 峰值 "+l.peak+(l.blockKiB>0?" · "+l.blockKiB+" KiB":"")+" · "+l.reason();
+ }
  String diagnostics(){
   if(p.closed||p.currentUrl==null)return "等待播放";
   String video=m.getPropertyString("video-format");
@@ -372,7 +377,7 @@ final class StreamGuard {
     "\n本次加载 "+(p.loadedAt==0?"—":p.openedMs+" ms")+"   ·   播放准备 "+(p.loadedAt==0?"—":p.decodeMs+" ms")+"   ·   "+p.probe+
     "\n当前缓冲 "+precise(buffer," 秒")+"   ·   前向上限 "+limit+" MiB   ·   保护 "+applied+"/3"+(refilling?" · 0.95×":"")+
     "\n读取 "+precise(speed/125000," Mbps")+"   ·   视频 "+precise(rate/1000000," Mbps")+
-    "\n缓冲 "+policy.stalls+" 次   ·   重连 "+reconnects+" 次   ·   "+(p.paused?"已暂停":waiting?"等待重连":alternative?"同台备用线路":"原始线路");
+    "\n缓冲 "+policy.stalls+" 次   ·   重连 "+reconnects+" 次   ·   "+(p.paused?"已暂停":waiting?"等待重连":alternative?"同台备用线路":"原始线路")+"\n"+parallelInfo();
  }
  static String precise(double v,String unit){return v<0?"—":String.format(Locale.ROOT,"%.2f",v)+unit;}
 }

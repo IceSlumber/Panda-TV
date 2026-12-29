@@ -79,7 +79,7 @@ final class BufferPolicy {
   int target=Math.min(extended?56:40,Math.max(16,4*(int)Math.ceil(bytes/(4*1048576))));
   if(measured==0||target>measured||target<=measured-8)measured=target;
  }
- long lastStress,trimUntil;
+ long lastStress,trimUntil,criticalUntil;
  BufferPolicy(boolean small,boolean low,boolean tiny){
   this(small,low,tiny,false);
  }
@@ -90,7 +90,18 @@ final class BufferPolicy {
   seconds=low?4:6;
  }
  void reset(long now){refillLeft=REFILL_MS;refillAfter=0;refillRuns=0;resetReserve();endWait();filling=heavy=extended=fullSmallWindow=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
- void trim(long now){filling=false;trimUntil=now+60000;level=lowSamples=0;}
+ void trim(long now){trim(now,true);}
+ void trim(long now,boolean critical){
+  filling=false;level=lowSamples=0;
+  if(critical)criticalUntil=now+60000;
+  trimUntil=Math.max(criticalUntil,now+15000);
+ }
+ int pressureMiB(long now){
+  return now<criticalUntil||base==6?Math.min(base,8):32;
+ }
+ int pressureLanes(long now,int lanes){
+  return now<criticalUntil?Math.min(2,lanes):lanes;
+ }
  void stress(long now){
   stalls++;lastStress=now;lowSamples=0;
   level=Math.min(3,level+1);
@@ -118,12 +129,12 @@ final class BufferPolicy {
   return allowExtended?(max?128:64):(max?80:48);
  }
  int budget(long t,int mode,int normal){
-  if(t<trimUntil)return Math.min(base,8);
+  if(t<trimUntil)return Math.min(presetMiB(mode),pressureMiB(t));
   if(mode==3)return base;
   return Math.max(normal,presetMiB(mode));
  }
  int windowSeconds(long t,int mode,int normal){
-  return mode==3?0:t<trimUntil?normal:reserve(mode);
+  return mode==3?0:t<criticalUntil?normal:reserve(mode);
  }
  String resumeThreshold(long t,int mode,String normal){
   if(t<trimUntil||mode==0||stalls==0||base==6)return normal;
@@ -133,7 +144,7 @@ final class BufferPolicy {
   return wait>Double.parseDouble(normal)?Double.toString(Math.floor(wait*10)/10):normal;
  }
  int limit(long now){
-  if(now<trimUntil)return Math.min(base,8);
+  if(now<trimUntil)return pressureMiB(now);
   if(!heavy)return Math.min(cap,base+level*4);
   // Only allow a larger high-rate window on regular 64-bit devices.
   // A brief low-rate scene must not shrink the initial budget while filling.

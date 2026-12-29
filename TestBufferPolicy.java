@@ -160,6 +160,13 @@ public class TestBufferPolicy {
   Playlist.markDuplicates(list);
   assert list.get(3).duplicate&&list.get(5).duplicate&&!list.get(4).duplicate;
   checkUhdReserve();
+  BufferPolicy pressure=new BufferPolicy(true,true,false,false);
+  pressure.trim(100,false);
+  assert pressure.budget(101,2,80)==32&&pressure.pressureLanes(101,8)==8;
+  assert pressure.pressureLanes(15100,8)==8;
+  pressure.trim(16000,true);pressure.trim(17000,false);
+  assert pressure.limit(18000)==8&&pressure.pressureLanes(18000,8)==2;
+  assert pressure.pressureLanes(76000,8)==8;
   for(int tier=0;tier<4;tier++){
    BufferPolicy p=new BufferPolicy(tier<2,tier<3,tier==0,true);
    p.reset(0);p.observe(3840,2160,32000000);

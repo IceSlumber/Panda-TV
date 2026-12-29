@@ -138,9 +138,8 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   }
   boolean useBound=BufferPolicy.boundedHttp(pending,guard.policy.heavy&&a.replaying==null&&guard.enabled(),
      compatibility||guard.reconnects>0&&guard.frameMs==0);
-  boolean range=BufferPolicy.boundedHttp(pending,a.replaying==null,compatibility)
-      &&!a.guide.tiny&&BufferPolicy.lanes(a.cacheMode())>0&&guard.reconnects==0
-      &&SystemClock.elapsedRealtime()>=guard.policy.trimUntil
+  boolean range=BufferPolicy.boundedHttp(pending,a.replaying==null,compatibility&&guard.reconnects==0)
+      &&!a.guide.tiny&&BufferPolicy.lanes(a.cacheMode())>0
       &&pending.toLowerCase(java.util.Locale.ROOT).split("[?#]",2)[0].endsWith(".m3u8");
   useBound|=range;
   if(useBound!=bounded){
@@ -155,9 +154,14 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   generation++;guard.started();awaitingStart=true;
   counted=false;loadedAt=openedMs=decodeMs=0;
   String url=pending;pending=null;
-  if(!range){startUrl(url);return;}
+  if(!range){
+   directReason=a.replaying!=null?"回看直连":a.cacheMode()==3?"预读关闭":a.guide.tiny?"极低内存设备":compatibility?"兼容直连":"非适用 HLS 直播";
+   startUrl(url);return;
+  }
+  directReason="清单探测超时";
   int token=generation;
   LivePipe session=new LivePipe(url,BufferPolicy.lanes(a.cacheMode()));
+  session.tune(SystemClock.elapsedRealtime(),guard.policy,false);
   pipe=session;
   Runnable fallback=()->{
    if(!closed&&token==generation&&pipe==session){stopPipe();startUrl(url);}
@@ -166,11 +170,12 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   session.start(local->ui.post(()->{
    if(closed||generation!=token||pipe!=session)return;
    ui.removeCallbacks(fallback);
-   if(local==null){fallback.run();return;}
+   if(local==null){directReason="清单不兼容或不可用";fallback.run();return;}
    m.setPropertyString("demuxer-lavf-o",BufferPolicy.SEGMENT_OPTIONS.replace("http_multiple=1","http_multiple=0"));
    startUrl(local);
   }));
  }
+ String directReason="正在连接";
  LivePipe pipe;
  void stopPipe(){if(pipe!=null){pipe.close();pipe=null;}}
  void startUrl(String url){

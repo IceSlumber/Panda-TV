@@ -21,6 +21,7 @@ public class Main extends Activity {
  SurfaceView surface;
  LinearLayout panel;
  Guide guide; Epg epg;
+ final TvCleanup cleanup=BuildConfig.FIRE_CLEANUP?new TvCleanup(this):null;
  PlaybackBar notice;
  final PlaybackTrace trace=new PlaybackTrace();
  MpvPlayer player;
@@ -458,12 +459,13 @@ public class Main extends Activity {
   if(player==null)player=new MpvPlayer(this);
   player.load(url);
  }
- protected void onStart(){super.onStart();active=true;lanGuard.start();lanHandler.removeCallbacks(ensureLan);ensureLan.run();epg.resume();if(!channels.isEmpty())play(pos);}
- protected void onStop(){lanGuard.stop();if(pendingSource!=null)rollback(false);lanHandler.removeCallbacks(savePosition);savePosition.run();notice.dismiss();lanHandler.removeCallbacks(ensureLan);lanAddress=null;epg.stop();guide.close();stopRemote();if(settingsDialog!=null)settingsDialog.dismiss();active=false;if(player!=null){player.release();player=null;}super.onStop();}
+ protected void onStart(){super.onStart();active=true;if(cleanup!=null)cleanup.start();lanGuard.start();lanHandler.removeCallbacks(ensureLan);ensureLan.run();epg.resume();if(!channels.isEmpty())play(pos);}
+ protected void onStop(){if(cleanup!=null)cleanup.stop();lanGuard.stop();if(pendingSource!=null)rollback(false);lanHandler.removeCallbacks(savePosition);savePosition.run();notice.dismiss();lanHandler.removeCallbacks(ensureLan);lanAddress=null;epg.stop();guide.close();stopRemote();if(settingsDialog!=null)settingsDialog.dismiss();active=false;if(player!=null){player.release();player=null;}super.onStop();}
  public void onTrimMemory(int level){
   super.onTrimMemory(level);
   if(guide!=null&&level>=10)guide.trim();
-  if(player!=null&&level>=10)player.guard.trim();
+  // UI_HIDDEN describes visibility, not a low-memory notification.
+  if(player!=null&&level>=TRIM_MEMORY_RUNNING_LOW&&level!=TRIM_MEMORY_UI_HIDDEN)player.guard.trim(level);
  }
  boolean quitting;
  void exitApp(){

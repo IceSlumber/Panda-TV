@@ -85,7 +85,7 @@ nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
 <div id="tracePlot"><div class="head"><b class="current">可播放缓存 · 秒</b><span id="plotMax"></span></div>
 <canvas id="plot" width="720" height="236" aria-label="可播放缓存曲线"></canvas>
 <div class="head"><span id="plotLeft"></span><span id="plotRight"></span></div></div>
-<small id="flowInfo"></small></div></div><hr><div class="head"><h3>异常记录</h3><button class="plain" id="traceNow">回到实时</button></div>
+<small id="pipeInfo" style="display:block"></small><small id="flowInfo"></small></div></div><hr><div class="head"><h3>异常记录</h3><button class="plain" id="traceNow">回到实时</button></div>
 <p>仅保留最近 12 条，含事发前 60 秒和后 15 秒的可用采样。退出进程后清空。</p>
 <div id="events"></div><p>读取速度为播放器估算值。分片停顿时可能保留上次读数。导出包含频道名称与时间，不含订阅链接。</p>
 </div><div id="picture"><h3>全局画面比例</h3><div class="rail" id="ratios"></div><small>适用于所有跟随全局设置的频道</small><hr>
@@ -438,6 +438,7 @@ function renderTrace(data){
  $('traceTitle').textContent=point?point.ch+' · '+point.name:'等待播放';
  $('traceInfo').textContent=chosen?traceTime(chosen.wall)+' · '+chosen.kind+' · 事发前读数':
   v?traceTime(v.wall)+' · '+(v.waiting?'等待数据':'播放采样')+' · 选台后 '+Math.floor(v.age/1000)+' 秒':'等待采样';
+ $('pipeInfo').textContent=(v&&v.transfer)||'';
  $('flowInfo').textContent=v&&v.flow!=null?'每秒补充 '+v.flow.toFixed(2)+' 秒可播内容 · '+(v.reserve?'优先补充缓存':v.earlyProtection?'前段保护':'常规策略')+(v.avOffsetMs==null?'':' · 音画偏差 '+v.avOffsetMs.toFixed(0)+' ms'):'';
  const cards=$('health');cards.textContent='';
  for(const [key,label,unit] of [['buffer','当前可播',' 秒'],['target','目标时长',' 秒'],['read','实时读取',' Mbps'],['video','视频码率',' Mbps'],['drops','累计掉帧',' 帧'],['limit','前向上限',' MiB']]){
@@ -485,7 +486,7 @@ async function refreshTrace(){
  try{
   const data=await request(JSON.stringify({op:'diagnose',event:id}),false,true);
   if(watching()&&traceId===id)renderTrace(data)
- }catch(e){$('health').textContent='';$('flowInfo').textContent='';$('traceInfo').textContent='采样暂不可用，稍后重试'}
+ }catch(e){$('health').textContent='';$('pipeInfo').textContent='';$('flowInfo').textContent='';$('traceInfo').textContent='采样暂不可用，稍后重试'}
  finally{traceBusy=false;clearTimeout(traceTimer);if(watching())traceTimer=setTimeout(refreshTrace,traceId===id?3000:0)}
 }
 $('traceNow').onclick=()=>{traceId=-1;refreshTrace()};

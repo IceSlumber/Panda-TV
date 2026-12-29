@@ -17,8 +17,10 @@ final class PlaybackTrace {
   Point(long t,int c,String n,String k,double... v){
    time=t;wall=System.currentTimeMillis();channel=c;name=n;kind=k;values=v;
   }
+  String transfer;
   JSONObject json()throws JSONException{
    JSONObject o=new JSONObject().put("t",time).put("wall",wall).put("ch",channel).put("name",name).put("kind",kind);
+   if(transfer!=null)o.put("transfer",transfer);
    if(kind.equals("sample")){
     String[] keys={"position","buffer","video","read","drops","waiting","age","limit","tier","flow","earlyProtection","avOffsetMs","reserve","target"};
     for(int i=0;i<keys.length;i++){
@@ -49,8 +51,8 @@ final class PlaybackTrace {
   lastError=0;
   mark("选台",false);
  }
- synchronized void sample(long t,double pos,double buffer,double rate,double speed,int drops,boolean waiting,long age,int limit,int tier,double flow,boolean protect,double skew,boolean reserve,int target){
-  add(new Point(t,channel,name,"sample",pos,buffer,rate/1e6,speed/125000,drops,waiting?1:0,age,limit,tier,flow,protect?1:0,skew,reserve?1:0,target),false);
+ synchronized void sample(long t,double pos,double buffer,double rate,double speed,int drops,boolean waiting,long age,int limit,int tier,double flow,boolean protect,double skew,boolean reserve,int target,String transfer){
+  Point point=new Point(t,channel,name,"sample",pos,buffer,rate/1e6,speed/125000,drops,waiting?1:0,age,limit,tier,flow,protect?1:0,skew,reserve?1:0,target);point.transfer=transfer;add(point,false);
  }
  synchronized List<Point> current(long now){
   trim(now);

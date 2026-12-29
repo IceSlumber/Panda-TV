@@ -1,16 +1,19 @@
 plugins { id 'com.android.application' version '8.7.3' }
+def fireCleanup = project.hasProperty("fireTvCleanup") && project.hasProperty("arm32Only")
 android {
+ if (fireCleanup) { sourceSets.release.manifest.srcFile 'src/fire/AndroidManifest.xml' }
  buildFeatures { buildConfig true; aidl true }
  namespace 'tv.lanbo'
  compileSdk 35
  buildToolsVersion '36.0.0'
  defaultConfig {
   applicationId 'tv.lanbo'
+  buildConfigField 'boolean', 'FIRE_CLEANUP', fireCleanup.toString()
   ndk { abiFilters(project.hasProperty("arm32Only") ? "armeabi-v7a" : "arm64-v8a") }
   minSdk 23
   targetSdk 35
-  versionCode 31
-  versionName '2.7.5'
+  versionCode 32
+  versionName '2.7.6'
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
 }

@@ -87,7 +87,7 @@ final class Guide {
   }catch(RuntimeException ex){b.recycle();return false;}
  }
  final Tile[] tiles=new Tile[9];
- int page,count,cursor; TextView pageLabel;
+ int page,count,cursor;
  volatile boolean visible;
  boolean congested;
  final boolean low,small,tiny,roomForUhd,wideCache;
@@ -124,12 +124,9 @@ final class Guide {
  }
  void close(){
   if(!visible)return;
-  visible=false;cancel();if(low){cache.trimToSize(9);disconnect();}pageLabel=null;a.panel.setVisibility(View.GONE);a.panel.removeAllViews();Arrays.fill(tiles,null);
+  visible=false;cancel();if(low){cache.trimToSize(9);disconnect();}toolbar=null;a.panel.setVisibility(View.GONE);a.panel.removeAllViews();Arrays.fill(tiles,null);
  }
- TextView control(String title,Runnable run){
-  TextView v=Sheets.button(a,title,false,run);v.setTextSize(13);int pad=dp(a.root.getWidth()<dp(650)?7:10);v.setPadding(pad,0,pad,0);
-  return v;
- }
+ GridBar toolbar;
  boolean uhdHeadroom;
  void open(int index){
   if(low&&!tiny&&television){
@@ -138,35 +135,27 @@ final class Guide {
    uhdHeadroom=!mem.lowMemory&&mem.availMem-mem.threshold>=160L*1024*1024;
   }
   cancel();monitor(true);opened=SystemClock.elapsedRealtime();ready=0;visible=true;page=index/9;cursor=index%9;count=Math.min(9,a.channels.size()-page*9);
-  LinearLayout p=a.panel;p.removeAllViews();p.bringToFront();p.setVisibility(0);
-  p.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));p.setGravity(Gravity.CENTER_HORIZONTAL);
-  p.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff123449,0xff071424,0xff0a1f31}));
-  int gap=dp(4),bar=dp(38),w=a.root.getWidth(),h=a.root.getHeight();
-  // Keep previews near 16:9 even on extra-wide phones.
-  int innerHeight=Math.max(3,h-bar-3*gap);
-  int grid=Math.min(w-2*gap,Math.round(innerHeight*1.90f)+2*gap);
-  int gridHeight=Math.min(innerHeight,Math.round((grid-2*gap)*9f/16))+2*gap;
-  int extra=Math.max(0,h-bar-gap-gridHeight);
-  p.setPadding(0,extra/2,0,gap+extra-extra/2);
-  LinearLayout top=new LinearLayout(a);top.setGravity(Gravity.CENTER_VERTICAL);
-  boolean compact=grid<dp(660);
-  top.setPadding(0,0,0,0);
-  TextView title=a.label(compact?"频道速览":"频道速览   ·   "+a.channels.size()+" 台",compact?14:17,a.mint);
-  title.setSingleLine();title.setTypeface(Typeface.DEFAULT_BOLD);
-  top.addView(title,new LinearLayout.LayoutParams(0,-1,1));
-  top.addView(control(compact?"‹":"‹  上一页",()->turn(-1)),-2,dp(31));
-  pageLabel=a.label("",13,a.muted);pageLabel.setSingleLine();pageLabel.setGravity(Gravity.CENTER);
-  top.addView(pageLabel,dp(62),-1);
-  top.addView(control(compact?"›":"下一页  ›",()->turn(1)),-2,dp(31));
-  top.addView(new View(a),dp(12),1);
-  top.addView(control(compact?"回看":"七天回看",()->a.epg.dialog(page*9+cursor)),-2,dp(31));
-  top.addView(new View(a),dp(6),1);
-  top.addView(control("刷新截图",()->{for(int i=0;i<count;i++)cache.remove(tiles[i].cacheKey);open(page*9+cursor);}),-2,dp(31));
-  top.addView(new View(a),dp(8),1);
-  top.addView(control("设置",a::settings),-2,dp(31));
-  top.addView(new View(a),dp(8),1);
-  top.addView(control("返回",this::close),-2,dp(31));
-  p.addView(top,new LinearLayout.LayoutParams(grid,bar));
+  LinearLayout p=a.panel;
+  int gap=dp(4);
+  boolean reuse=toolbar!=null&&toolbar.getParent()==p&&toolbar.width==a.root.getWidth()&&toolbar.height==a.root.getHeight();
+  boolean keepFocus=reuse&&toolbar.hasFocus();
+  // Never detach the focused pager when replacing a page of thumbnails.
+  if(reuse)p.removeViews(1,p.getChildCount()-1);
+  else{
+   p.removeAllViews();p.bringToFront();p.setVisibility(0);
+   p.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));p.setGravity(Gravity.CENTER_HORIZONTAL);
+   p.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff123449,0xff071424,0xff0a1f31}));
+   int bar=dp(a.root.getHeight()<dp(400)?44:50),w=a.root.getWidth(),h=a.root.getHeight();
+   // Keep previews near 16:9 even on extra-wide phones.
+   int innerHeight=Math.max(3,h-bar-3*gap);
+   int grid=Math.min(w-2*gap,Math.round(innerHeight*1.90f)+2*gap);
+   int gridHeight=Math.min(innerHeight,Math.round((grid-2*gap)*9f/16))+2*gap;
+   int extra=Math.max(0,h-bar-gap-gridHeight);
+   p.setPadding(0,extra/2,0,gap+extra-extra/2);
+   toolbar=new GridBar(this,w,h,grid);
+   p.addView(toolbar,new LinearLayout.LayoutParams(grid,bar));
+  }
+  int grid=toolbar.grid;
   LinearLayout body=new LinearLayout(a);body.setOrientation(1);
   p.addView(body,new LinearLayout.LayoutParams(grid,0,1));
   Arrays.fill(tiles,null);
@@ -187,16 +176,17 @@ final class Guide {
    }
   }
   scheduleExpiry();
-  tiles[cursor].requestFocus();tiles[cursor].highlight(true);updatePrograms();
+  if(!keepFocus){tiles[cursor].requestFocus();tiles[cursor].highlight(true);}
+  updatePrograms();
   pump();
 
  }
  void updatePrograms(){
-  if(!visible||pageLabel==null)return;
+  if(!visible||toolbar==null)return;
   for(Tile t:tiles)if(t!=null){
    String now=a.epg.line(t.index,false);t.program.setText(now.isEmpty()?a.epg.loading?"正在获取节目表":"暂无节目单":now);
   }
-  pageLabel.setText((page+1)+" / "+pages());
+  toolbar.pageLabel.setText((page+1)+" / "+pages());
  }
  void turn(int delta){
   if(pages()<2)return;
@@ -263,7 +253,10 @@ final class Guide {
      }else tiles[slot+d].requestFocus();
      return true;
     }
-    if(k==19&&slot>=3){tiles[slot-3].requestFocus();return true;}
+    if(k==19){
+     if(slot>=3)tiles[slot-3].requestFocus();else toolbar.enter();
+     return true;
+    }
     if(k==20&&slot+3<count){tiles[slot+3].requestFocus();return true;}
     return false;
    });

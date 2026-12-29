@@ -8,9 +8,37 @@ import java.util.regex.*;
 import android.util.Log;
 
 // Per-tune loopback endpoint. Only the playlist's own TS objects are addressable.
-// The first range goes straight to mpv. Later ranges overlap in fixed-size buffers.
+// The first range goes straight to mpv. Later ranges overlap within a bounded pool.
 final class LivePipe implements Closeable {
- final int BLOCK;
+ static final int K=1024;
+ final int maxBlock;
+ volatile int active,peak,blockKiB;
+ volatile boolean full;
+ volatile String sourceState="正在读取清单";
+ volatile int pressure;
+ void tune(long now,BufferPolicy policy,boolean sufficient){
+  full=sufficient;
+  pressure=now<policy.criticalUntil?2:now<policy.trimUntil?1:0;
+  parallel=policy.pressureLanes(now,lanes);
+ }
+ synchronized void beginRead(){active++;peak=Math.max(peak,active);}
+ synchronized void endRead(){active--;}
+ int block(long size){
+  int cap=pressure==2?256*K:pressure==1?512*K:maxBlock;
+  // Quantize to avoid reallocating the pool for small changes in bitrate.
+  int bytes=128*K;
+  while(bytes<cap && (long)bytes*lanes*2<size)bytes*=2;
+  return Math.min(bytes,cap);
+ }
+ String reason(){
+  if(closed)return "补流已关闭";
+  if(!sourceState.isEmpty())return sourceState;
+  if(pressure==2)return "严重内存压力，暂限 2 路";
+  if(pressure==1)return "内存压力，缩小分块";
+  if(full)return "余量达标，按需读取";
+  if(active==0)return "等待读取";
+  return "并行补流";
+ }
  static final Pattern RANGE=Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)",Pattern.CASE_INSENSITIVE);
  final String source;
  final int lanes;
@@ -28,7 +56,7 @@ final class LivePipe implements Closeable {
  interface Ready {void deliver(String url);}
  LivePipe(String src,int n){
   if(n!=4&&n!=6&&n!=8)throw new IllegalArgumentException();
-  BLOCK=12*1024*1024/n;
+  maxBlock=12*1024*1024/n;
   source=src;lanes=n;parallel=n;
   workers=Executors.newFixedThreadPool(n,r->new Thread(r,"LiveRange"));
  }
@@ -48,7 +76,7 @@ final class LivePipe implements Closeable {
       c.setSoTimeout(2000);
       serve(c);
      }catch(Exception e){
-      if(!closed)Log.w("LanboPipe","read "+e.getClass().getSimpleName());
+      if(!closed){sourceState="分片读取异常";Log.w("LanboPipe","read "+e.getClass().getSimpleName());}
      }finally{client=null;}
     }
    }catch(Exception|OutOfMemoryError e){
@@ -155,8 +183,11 @@ final class LivePipe implements Closeable {
   }
   final Future<?> task;
   Part(String url,long pos,long size,String tag){
-   length=(int)Math.min(BLOCK,size-pos);
-   buf=idle.isEmpty()?new byte[BLOCK]:idle.removeFirst();
+   int bytes=block(size);
+   blockKiB=bytes/K;
+   length=(int)Math.min(bytes,size-pos);
+   if(!idle.isEmpty()&&idle.peekFirst().length!=bytes)idle.clear();
+   buf=idle.isEmpty()?new byte[bytes]:idle.removeFirst();
    task=workers.submit(()->{
     boolean complete=false;
     try{
@@ -164,6 +195,7 @@ final class LivePipe implements Closeable {
     for(int attempt=0;!closed;attempt++){
      HttpURLConnection c=open(url,pos+have,pos+length-1);
      if(tag!=null)c.setRequestProperty("If-Range",tag);
+     beginRead();
      try{
       verify(c,pos+have,pos+length-1,size);
       try(InputStream in=c.getInputStream()){
@@ -176,7 +208,7 @@ final class LivePipe implements Closeable {
       }
       complete=true;return null;
      }catch(IOException e){if(attempt!=0)throw e;}
-     finally{done(c);}
+     finally{endRead();done(c);}
     }
     throw new IOException();
     }finally{if(!complete)synchronized(this){failed=true;notifyAll();}}
@@ -184,14 +216,25 @@ final class LivePipe implements Closeable {
   }
  }
  final byte[] scratch=new byte[65536];
+ long enqueue(ArrayDeque<Part> parts,String url,long size,String tag,long offset,int slots){
+  while(!closed&&offset<size&&parts.size()<slots){
+   Part part=new Part(url,offset,size,tag);
+   parts.addLast(part);
+   offset+=part.length;
+  }
+  return offset;
+ }
  void segment(String url,OutputStream out)throws Exception{
   long start=System.nanoTime(),size;
-  int peak=1;
+  peak=0;blockKiB=0;sourceState="探测分段支持";
   ArrayDeque<Part> parts=new ArrayDeque<>();
-  HttpURLConnection firstRange=open(url,0,BLOCK-1);
+  int head=pressure==2?128*K:256*K;
+  HttpURLConnection firstRange=open(url,0,head-1);
+  beginRead();
   try{
    int status=firstRange.getResponseCode();
    if(status==200){
+    sourceState="源站忽略 Range，单路读取";
     String raw=firstRange.getHeaderField("Content-Length");
     header(out,"video/mp2t",raw==null?-1:Long.parseLong(raw));
     try(InputStream in=firstRange.getInputStream()){
@@ -199,39 +242,38 @@ final class LivePipe implements Closeable {
     }
     return;
    }
-   size=verify(firstRange,0,BLOCK-1,-1);
+   size=verify(firstRange,0,head-1,-1);
+   sourceState=size<=head+(long)(lanes-2)*block(size)?"分片较小，按需分块":"";
    String tag=firstRange.getHeaderField("ETag");
    if(tag!=null&&tag.startsWith("W/"))tag=null;
    header(out,"video/mp2t",size);
-   long offset=BLOCK;
+   long offset=head;
    try(InputStream in=firstRange.getInputStream()){
-    int remain=(int)Math.min(BLOCK,size);
+    int remain=(int)Math.min(head,size);
     while(remain>0&&!closed){
      int n=in.read(scratch,0,Math.min(remain,scratch.length));
      if(n<0)throw new EOFException();
      out.write(scratch,0,n);remain-=n;
-     if(parts.isEmpty()&&offset<size&&remain<=BLOCK-384*1024){
-      while(offset<size&&parts.size()<parallel-1){
-       parts.add(new Part(url,offset,size,tag));offset+=BLOCK;
-      }
-      peak=1+parts.size();
+     if(parts.isEmpty()&&offset<size&&remain<=head-64*K){
+      offset=enqueue(parts,url,size,tag,offset,parallel-1);
      }
     }
    }
-   done(firstRange);firstRange=null;
+   endRead();done(firstRange);firstRange=null;
    while(!closed&&(offset<size||!parts.isEmpty())){
-    while(offset<size&&parts.size()<parallel){
-     parts.add(new Part(url,offset,size,tag));offset+=BLOCK;
-    }
-    peak=Math.max(peak,parts.size());
+    // mpv applies backpressure through the socket at its configured cache limit.
+    offset=enqueue(parts,url,size,tag,offset,parallel);
+    if(parts.isEmpty())break;
     Part p=parts.getFirst();
     p.pump(out);
     parts.removeFirst();
-    idle.addLast(p.buf);
+    int free=Math.max(0,parallel-parts.size());
+    while(idle.size()>free)idle.removeLast();
+    if(idle.size()<free&&p.buf.length==block(size))idle.addLast(p.buf);
    }
-   if(!closed)Log.i("LanboPipe","lanes="+peak+" KiB="+size/1024+" ms="+(System.nanoTime()-start)/1000000);
+   if(!closed)Log.i("LanboPipe","lanes="+peak+" blockKiB="+blockKiB+" KiB="+size/1024+" ms="+(System.nanoTime()-start)/1000000);
   }finally{
-   if(firstRange!=null)done(firstRange);
+   if(firstRange!=null){endRead();done(firstRange);}
    for(Part p:parts)p.task.cancel(true);
   }
  }

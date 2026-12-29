@@ -24,6 +24,20 @@ aapt dump badging Lanbo-local.apk
 
 包名为 `tv.lanbo`。自签名构建不能覆盖签名不同的正式包。验证官方包时可用 `Get-FileHash -Algorithm SHA256 文件名.apk` 与发布页的校验文件对照。
 
+## AFTKRT 专用版
+
+仅在需要后台清理开关的 Amazon AFTKRT 电视盒子上使用此变体。单独构建并签名，避免覆盖普通版输出。
+
+```powershell
+.\gradlew.bat assembleRelease -Parm32Only -PfireTvCleanup
+```
+
+此变体仅在 AFTKRT（karat、Android API 30）启用。它声明应用查询和后台进程清理权限。公开发行的两个通用 APK 均不申请这两项权限。
+
+在「性能与网络」里可关闭自动清理或编辑保留名单。此变体默认开启清理，进入前台约 3 秒后请求助手。助手未连接时使用系统原生清理，系统可能重新拉起进程。原生模式显示请求数，内存差值受系统和播放活动影响。
+
+可选助手见 `tools/fire-tv/lanbo-clean.sh`。助手在本次开机期间以 ADB shell 身份运行，仅处理用户 0 下的第三方应用。它会检查前台状态和保留名单，跳过系统、桌面、VPN、输入法及无障碍服务。强制停止会中断下载和通知，请提前勾选需要常驻的应用。盒子重启后默认回到原生模式。
+
 ## 原生部分
 
 仓库包含两个 ABI 的预编译库。播放库和证书提取自 [mpv-android 的同版发布](https://github.com/mpv-android/mpv-android/releases/tag/2026-09-17)。完整依赖版本、补丁和构建选项以 [对应构建目录](https://github.com/mpv-android/mpv-android/tree/2026-09-17/buildscripts) 为准。来源包的 SHA-256 如下。
