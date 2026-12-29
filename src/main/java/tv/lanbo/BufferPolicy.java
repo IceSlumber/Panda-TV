@@ -80,6 +80,34 @@ final class BufferPolicy {
   if(measured==0||target>measured||target<=measured-8)measured=target;
  }
  long lastStress,trimUntil,criticalUntil;
+ long lastMemory,availableMiB=-1;
+ int safeSamples;
+ boolean emergency;
+ int dynamicMiB;
+ double payload;
+ void memory(long now,long free,long threshold,boolean low){
+  lastMemory=now;availableMiB=free;
+  if(threshold<=0)return;
+  emergency=free<threshold*3/4;
+  if(low||free<threshold){
+   safeSamples=0;
+   trimUntil=Math.max(trimUntil,now+6500);
+   if(emergency)criticalUntil=Math.max(criticalUntil,now+6500);
+  }else if(now<trimUntil&&free>threshold+64){
+   if(++safeSamples>=2){
+    if(now<criticalUntil){criticalUntil=now;trimUntil=now+8000;}
+    else trimUntil=now;
+    safeSamples=0;
+   }
+  }else safeSamples=0;
+ }
+ void payload(double bits,int mode){
+  if(bits<100000||bits>500000000||Double.isNaN(bits)||base==6||reserve(mode)==0)return;
+  payload=payload==0?bits:payload*.8+bits*.2;
+  int wanted=4*(int)Math.ceil(payload*reserve(mode)*1.15/33554432.);
+  int next=Math.min(presetMiB(mode),Math.max(16,wanted));
+  if(next>dynamicMiB||next<=dynamicMiB-8)dynamicMiB=next;
+ }
  BufferPolicy(boolean small,boolean low,boolean tiny){
   this(small,low,tiny,false);
  }
@@ -89,10 +117,10 @@ final class BufferPolicy {
   cap=tiny?8:small?16:24;
   seconds=low?4:6;
  }
- void reset(long now){refillLeft=REFILL_MS;refillAfter=0;refillRuns=0;resetReserve();endWait();filling=heavy=extended=fullSmallWindow=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
+ void reset(long now){dynamicMiB=0;payload=0;refillLeft=REFILL_MS;refillAfter=0;refillRuns=0;resetReserve();endWait();filling=heavy=extended=fullSmallWindow=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
  void trim(long now){trim(now,true);}
  void trim(long now,boolean critical){
-  filling=false;level=lowSamples=0;
+  safeSamples=0;filling=false;level=lowSamples=0;
   if(critical)criticalUntil=now+60000;
   trimUntil=Math.max(criticalUntil,now+15000);
  }
@@ -100,7 +128,7 @@ final class BufferPolicy {
   return now<criticalUntil||base==6?Math.min(base,8):32;
  }
  int pressureLanes(long now,int lanes){
-  return now<criticalUntil?Math.min(2,lanes):lanes;
+  return now<criticalUntil?Math.min(emergency?1:2,lanes):lanes;
  }
  void stress(long now){
   stalls++;lastStress=now;lowSamples=0;
@@ -129,9 +157,16 @@ final class BufferPolicy {
   return allowExtended?(max?128:64):(max?80:48);
  }
  int budget(long t,int mode,int normal){
-  if(t<trimUntil)return Math.min(presetMiB(mode),pressureMiB(t));
+  if(t<trimUntil){
+   int cap=pressureMiB(t);
+   if(base!=6&&payload>0&&!emergency){
+    int wanted=(int)Math.ceil(payload*(t<criticalUntil?3:9)/8388608.);
+    cap=t<criticalUntil?Math.min(16,Math.max(8,wanted)):Math.min(40,Math.max(24,wanted));
+   }
+   return Math.min(presetMiB(mode),cap);
+  }
   if(mode==3)return base;
-  return Math.max(normal,presetMiB(mode));
+  return Math.max(normal,dynamicMiB>0?dynamicMiB:presetMiB(mode));
  }
  int windowSeconds(long t,int mode,int normal){
   return mode==3?0:t<criticalUntil?normal:reserve(mode);

@@ -36,6 +36,58 @@ final class StreamGuard {
   network=(ConnectivityManager)a.getSystemService("connectivity");
  }
  long now(){return SystemClock.elapsedRealtime();}
+ final android.app.ActivityManager.MemoryInfo ram=new android.app.ActivityManager.MemoryInfo();
+ final long[] times=new long[28];
+ final double[] levels=new double[28],positions=new double[28];
+ int cursor;
+ double slope=Double.NaN,eta=-1,effective=-1,used=-1;
+ long forecastSince;
+ void memory(long t){
+  if(policy.lastMemory>0&&t-policy.lastMemory<(t<policy.trimUntil?3000:10000))return;
+  try{
+   a.getSystemService(android.app.ActivityManager.class).getMemoryInfo(ram);
+   Runtime rt=Runtime.getRuntime();
+   long heap=(rt.maxMemory()-rt.totalMemory()+rt.freeMemory())>>20;
+   policy.memory(t,ram.availMem>>20,ram.threshold>>20,ram.lowMemory||heap<16);
+   if(heap<12){
+    policy.emergency=true;policy.criticalUntil=Math.max(policy.criticalUntil,t+6500);
+    a.guide.trim();
+   }
+  }catch(RuntimeException ex){policy.lastMemory=t;}
+ }
+ void forecast(long t,double pos,double flow,double rate){
+  LivePipe l=p.pipe;
+  double bits=l!=null&&l.totalRate>0?l.totalRate:rate;
+  if(a.replaying==null&&a.cacheMode()!=3)policy.payload(bits,a.cacheMode());
+  if(flow<0||p.buffering||pos<0||buffer<0){
+   cursor=0;eta=effective=-1;slope=Double.NaN;forecastSince=0;
+  }else{
+   int k=cursor++%times.length;
+   times[k]=t;levels[k]=buffer;positions[k]=pos;
+   int old=k;
+   for(int n=1;n<Math.min(cursor,times.length);n++){
+    int j=(k+times.length-n)%times.length;
+    if(t-times[j]>13000)break;
+    old=j;
+   }
+   double span=(t-times[old])/1000.;
+   if(span>=6){
+    slope=(buffer-levels[old])/span;
+    effective=bits>0?Math.max(0,(pos-positions[old])/span+slope)*bits/1e6:-1;
+    eta=slope<-.05?buffer/-slope:-1;
+   }
+  }
+  boolean danger=enabled()&&eta>=0&&eta<30&&a.replaying==null;
+  if(danger&&forecastSince==0)forecastSince=t;
+  if(!danger)forecastSince=0;
+  if(l!=null)l.urgent=danger||buffer>=0&&buffer<2;
+  if(danger&&t-forecastSince>=1500){
+   a.streamingUntil=t+3000;holdUntil=t+2400;
+   if(eta<15)a.guide.protect("reserve");
+   if(eta<5)urgentUntil=t+5500;
+  }
+ }
+ long urgentUntil;
  boolean cacheOff;
  boolean enabled(){return (a.replaying!=null||a.cacheMode()!=3)&&a.prefs.getBoolean("resilient",true);}
  boolean reconnect(){return a.prefs.getBoolean("reconnect",true);}
@@ -73,6 +125,7 @@ final class StreamGuard {
   apply();
  }
  void started(){
+  cursor=0;forecastSince=urgentUntil=0;eta=effective=used=-1;slope=Double.NaN;
   drainedBeforePause=initialWait=policy.filling=false;policy.resetReserve();lastReserveAlert=0;lastSample=waitingSince=lastTraceIssue=0;lastPos=-1;lastDrops=0;policy.endWait();
   cancel();stopped=false;authError=false;startAt=lastMove=now();stableSince=drySince=0;position=buffer=-1;
   // Never gate manual tunes on filling the live reserve.
@@ -148,6 +201,8 @@ final class StreamGuard {
   policy.trim(t,level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
   if(p.pipe!=null)p.pipe.tune(t,policy,false);
   Log.i("LanboGuard","memory level="+level+" cap="+policy.pressureMiB(t));
+  policy.lastMemory=0;
+  a.guide.protect("memory");a.streamingUntil=t+6000;
   holdUntil=t+6000;apply();
  }
  void resumedBuffer(){
@@ -212,6 +267,9 @@ final class StreamGuard {
    double cur=value("time-pos");
    double previous=buffer;
    buffer=value("demuxer-cache-duration");
+   memory(t);
+   if(t<policy.trimUntil)a.streamingUntil=t+3000;
+   used=value("demuxer-cache-state/fw-bytes")/1048576.;
    if(p.pipe!=null)p.pipe.tune(t,policy,ahead>0&&buffer>=ahead);
    double rate=value("video-bitrate");
    if(a.replaying==null&&enabled())policy.observe(0,0,rate);
@@ -225,20 +283,23 @@ final class StreamGuard {
    double speed=value("cache-speed");
    long elapsed=t-lastSample;
    double flow=BufferPolicy.flow(lastPos,cur,previous,buffer,elapsed);
+   forecast(t,cur,flow,rate);
    int drops=p.drops();
    Double sync=m.getPropertyDouble("avsync");
    double skew=sync==null?-1:Math.abs(sync)*1000;
    boolean reserveEntered=false;
    boolean adaptive=enabled()&&a.replaying==null;
-   setRefill(adaptive&&p.bounded&&!p.buffering&&frameMs>0&&reconnects==0&&
+   setRefill(adaptive&&p.bounded&&!p.buffering&&frameMs>0&&(reconnects==0||forecastSince>0)&&
        cur>lastPos&&lastPos>=0&&drops-lastDrops<10&&skew<200&&
+       (forecastSince>0&&t-forecastSince>=3000&&eta<15&&t>=policy.trimUntil&&
+         t>=policy.refillAfter&&policy.refillLeft>=3000||
        (a.cacheMode()==2&&p.pipe!=null?
         policy.deepRefill(t,t-tuneAt-frameMs,buffer,flow,refilling):
-        policy.refill(t,t-tuneAt-frameMs,previous,buffer,flow,refilling)));
+        policy.refill(t,t-tuneAt-frameMs,previous,buffer,flow,refilling))));
    if(adaptive&&!initialWait&&t-startAt>2500)
     reserveEntered=policy.reserve(previous,buffer,flow,p.buffering);
    if(!adaptive)policy.resetReserve();
-   a.trace.sample(t,cur,buffer,rate,speed,drops,p.buffering,t-tuneAt,limit,applied,flow,earlyProtection,skew,policy.protect,a.replaying==null?ahead:-1,parallelInfo());
+   a.trace.sample(t,cur,buffer,rate,speed,drops,p.buffering,t-tuneAt,limit,applied,flow,earlyProtection,skew,policy.protect,a.replaying==null?ahead:-1,parallelInfo()+" · "+metrics()+" · "+memoryInfo());
    if(lastSample!=0&&t-startAt>4000&&t-lastTraceIssue>8000&&!p.buffering&&elapsed<=3000){
     String issue=null;
     if(drops-lastDrops>=5)issue="掉帧增加";
@@ -279,9 +340,12 @@ final class StreamGuard {
    if(!stuck&&stableSince!=0&&t-stableSince>=30000)retries=0;
    boolean empty=drySince!=0&&BufferPolicy.starved(t-lastMove,t-drySince,p.buffering,buffer);
    boolean growing=buffer>=0&&buffer>previous+0.002;
-   if((empty||t-lastMove>13500&&!growing&&(p.buffering||cur>=0&&buffer>=0&&buffer<0.3))&&a.pendingSource==null&&a.replaying==null&&reconnect()){
+   boolean restore=p.pipe==null&&p.confirmedUntil>t&&p.buffering&&drySince>0&&t-drySince>900&&reconnects==0;
+   boolean emergency=urgentUntil>t&&p.buffering&&drySince>0&&t-drySince>=1600&&
+     a.prefs.getBoolean("backupLine",true)&&backup()!=null;
+   if((emergency||restore||empty||t-lastMove>13500&&!growing&&(p.buffering||cur>=0&&buffer>=0&&buffer<0.3))&&a.pendingSource==null&&a.replaying==null&&reconnect()){
     Log.i("LanboGuard","stall="+(empty?"empty":"stalled")+" stillMs="+(t-lastMove)+" dryMs="+(drySince==0?0:t-drySince));
-    fastRecovery=empty;failed();return;
+    fastRecovery=empty||emergency;failed();return;
    }
   }else if(!checkedStartup&&retries==0&&p.loadedAt==0&&t-startAt>=4000&&
            a.pendingSource==null&&a.replaying==null&&reconnect()&&!authError&&a.prefs.getBoolean("backupLine",true)){
@@ -364,7 +428,20 @@ final class StreamGuard {
   LivePipe l=p.pipe;
   if(waiting)return "等待重连 · 将重新探测多路";
   if(l==null)return "直连 · "+p.directReason;
-  return "并发 "+l.active+"/"+l.lanes+" · 峰值 "+l.peak+(l.blockKiB>0?" · "+l.blockKiB+" KiB":"")+" · "+l.reason();
+  String reason=used>=limit*.96&&limit>0?"达到容量上限":
+    forecastSince>0&&now()-forecastSince>=3000&&l.active>0&&l.pressure==0&&!l.rescuing?"有效补流低于消耗":l.reason();
+  return "并发 "+l.active+"/"+l.lanes+" · 峰值 "+l.peak+" · 预取 "+(l.prefetching?1:0)+" · 救援 "+l.rescues+" · "+reason;
+ }
+ String metrics(){
+  LivePipe l=p.pipe;
+  String trend=Double.isNaN(slope)?"采集中":String.format(Locale.ROOT,"%+.2f 秒/秒",slope);
+  return "补流/消耗 "+precise(effective,"")+"/"+precise(policy.payload>0?policy.payload/1e6:-1," Mbps")+" · "+trend+(eta>=0&&eta<120?" · 预计 "+(int)Math.ceil(eta)+" 秒耗尽":"")+
+   (l==null?"":" · 窗口 "+(int)l.window+" 秒"+(l.edge>=0&&buffer>=0?" · 约落后 "+(int)(l.edge+buffer)+" 秒":""));
+ }
+ String memoryInfo(){
+  String occupancy=used>=0?precise(used,""):buffer>=0&&policy.payload>0?"约"+(int)(buffer*policy.payload/8388608.):"—";
+  return "缓存 "+occupancy+"/"+limit+" MiB · 可用 "+(policy.availableMiB<0?"—":policy.availableMiB)+" MiB · "+
+    (now()<policy.criticalUntil?"严重内存压力":now()<policy.trimUntil?"内存保护":"正常");
  }
  String diagnostics(){
   if(p.closed||p.currentUrl==null)return "等待播放";
@@ -377,7 +454,7 @@ final class StreamGuard {
     "\n本次加载 "+(p.loadedAt==0?"—":p.openedMs+" ms")+"   ·   播放准备 "+(p.loadedAt==0?"—":p.decodeMs+" ms")+"   ·   "+p.probe+
     "\n当前缓冲 "+precise(buffer," 秒")+"   ·   前向上限 "+limit+" MiB   ·   保护 "+applied+"/3"+(refilling?" · 0.95×":"")+
     "\n读取 "+precise(speed/125000," Mbps")+"   ·   视频 "+precise(rate/1000000," Mbps")+
-    "\n缓冲 "+policy.stalls+" 次   ·   重连 "+reconnects+" 次   ·   "+(p.paused?"已暂停":waiting?"等待重连":alternative?"同台备用线路":"原始线路")+"\n"+parallelInfo();
+    "\n缓冲 "+policy.stalls+" 次   ·   重连 "+reconnects+" 次   ·   "+(p.paused?"已暂停":waiting?"等待重连":alternative?"同台备用线路":"原始线路")+"\n"+parallelInfo()+"\n"+metrics()+"\n"+memoryInfo();
  }
  static String precise(double v,String unit){return v<0?"—":String.format(Locale.ROOT,"%.2f",v)+unit;}
 }

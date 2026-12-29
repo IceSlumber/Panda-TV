@@ -463,7 +463,11 @@ public class Main extends Activity {
  protected void onStop(){if(cleanup!=null)cleanup.stop();lanGuard.stop();if(pendingSource!=null)rollback(false);lanHandler.removeCallbacks(savePosition);savePosition.run();notice.dismiss();lanHandler.removeCallbacks(ensureLan);lanAddress=null;epg.stop();guide.close();stopRemote();if(settingsDialog!=null)settingsDialog.dismiss();active=false;if(player!=null){player.release();player=null;}super.onStop();}
  public void onTrimMemory(int level){
   super.onTrimMemory(level);
-  if(guide!=null&&level>=10)guide.trim();
+  if(guide!=null&&level>=TRIM_MEMORY_RUNNING_MODERATE)guide.trim();
+  if(level==TRIM_MEMORY_RUNNING_MODERATE){
+   streamingUntil=SystemClock.elapsedRealtime()+3500;
+   if(player!=null&&player.pipe!=null)player.pipe.releaseIdle();
+  }
   // UI_HIDDEN describes visibility, not a low-memory notification.
   if(player!=null&&level>=TRIM_MEMORY_RUNNING_LOW&&level!=TRIM_MEMORY_UI_HIDDEN)player.guard.trim(level);
  }

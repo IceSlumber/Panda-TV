@@ -164,20 +164,61 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   session.tune(SystemClock.elapsedRealtime(),guard.policy,false);
   pipe=session;
   Runnable fallback=()->{
-   if(!closed&&token==generation&&pipe==session){stopPipe();startUrl(url);}
+   if(!closed&&token==generation&&pipe==session){stopPipe();startUrl(url);if(!session.incompatible)scheduleProbe();}
   };
   ui.postDelayed(fallback,2200);
   session.start(local->ui.post(()->{
    if(closed||generation!=token||pipe!=session)return;
    ui.removeCallbacks(fallback);
    if(local==null){directReason="清单不兼容或不可用";fallback.run();return;}
-   m.setPropertyString("demuxer-lavf-o",BufferPolicy.SEGMENT_OPTIONS.replace("http_multiple=1","http_multiple=0"));
+   m.setPropertyString("demuxer-lavf-o",session.options());
    startUrl(local);
   }));
  }
  String directReason="正在连接";
  LivePipe pipe;
- void stopPipe(){if(pipe!=null){pipe.close();pipe=null;}}
+ LivePipe probing;
+ int attempts;
+ long confirmedUntil;
+ final Runnable retryPipe=this::probeDirect;
+ void scheduleProbe(){
+  ui.removeCallbacks(retryPipe);
+  if(closed||pipe!=null||currentUrl==null||guard.stopped)return;
+  if(attempts==0&&LivePipe.known.get(currentUrl)!=null)directReason="曾支持多路，等待重试";
+  ui.postDelayed(retryPipe,LivePipe.delay(++attempts));
+ }
+ void probeDirect(){
+  if(closed||!attached||pipe!=null||guard.waiting||guard.stopped||a.replaying!=null||a.cacheMode()==3)return;
+  if(paused||!ready||SystemClock.elapsedRealtime()<guard.policy.trimUntil){scheduleProbe();return;}
+  int token=generation;
+  LivePipe test=new LivePipe(currentUrl,BufferPolicy.lanes(a.cacheMode()));
+  probing=test;
+  new Thread(()->{
+   boolean supported=false;
+   try{
+    test.playlist();
+    String url=null;
+    for(String u:test.routes.values())url=u;
+    java.net.HttpURLConnection c=test.open(url,0,0);
+    try{test.verify(c,0,0,-1);supported=true;}finally{test.done(c);}
+   }catch(Exception ignored){}finally{test.close();}
+   boolean ok=supported;
+   ui.post(()->{
+    if(closed||token!=generation||probing!=test)return;
+    probing=null;
+    if(ok){
+     LivePipe.known.put(currentUrl,true);confirmedUntil=SystemClock.elapsedRealtime()+90000;
+     directReason="多路可用，缓冲耗尽时恢复";attempts=3;
+    }else directReason="暂未恢复多路，后台重试";
+    if(!test.incompatible)scheduleProbe();
+   });
+  },"LiveProbe").start();
+ }
+ void stopPipe(){
+  ui.removeCallbacks(retryPipe);attempts=0;confirmedUntil=0;
+  if(probing!=null){probing.close();probing=null;}
+  if(pipe!=null){pipe.close();pipe=null;}
+ }
  void startUrl(String url){
   m.command(new String[]{"loadfile",url,"replace"});play();
  }

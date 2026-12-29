@@ -302,6 +302,13 @@ final class Guide {
    double seconds=a.player.guard.buffer;
    if(seconds>=0&&seconds<2.0)allowed=Math.min(allowed,3);
   }
+  if(a.player!=null){
+   StreamGuard guard=a.player.guard;
+   if(guard.forecastSince>0||SystemClock.elapsedRealtime()<guard.policy.trimUntil)allowed=1;
+   if(guard.policy.emergency&&SystemClock.elapsedRealtime()<guard.policy.criticalUntil){
+    handler.postDelayed(resumePump,1500);return;
+   }
+  }
   int remaining=queue.size();
   while(visible&&active.size()<allowed&&!queue.isEmpty()&&remaining-- > 0){
    Tile tile=queue.remove();

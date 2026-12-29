@@ -85,4 +85,4 @@ java -ea -cp build/replayTests tv.lanbo.TestProbePolicy
 
 ## 发布检查
 
-核对 versionName 和 versionCode、两个 APK 的签名和 ABI、安装升级、频道切换、九宫格翻页、EPG 及回看。不要将手机上启用低配参数的结果当作 32 位机顶盒的硬件测试结果。
+核对 versionName 和 versionCode、三个 APK 的签名、ABI 和电视专版权限、安装升级、频道切换、九宫格翻页、EPG 及回看。不要将手机上启用低配参数的结果当作 32 位机顶盒的硬件测试结果。

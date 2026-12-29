@@ -307,12 +307,12 @@ final class Sheets {
   TextView now=label("",17,true),rates=label("",13,false),scale=label("",12,false);
   now.setTextColor(a.mint);
   a.add(stats,now,28,0);a.add(stats,rates,25,0);
-  TextView lanes=label("",12,false);a.add(stats,lanes,22,0);
+  TextView lanes=label("",12,false);a.add(stats,lanes,60,0);
   ReserveChart chart=new ReserveChart(a);space(stats,chart,5);
   a.add(stats,scale,21,4);
   TextView hint=label("切换档位将重载直播。读取速度为估算值，分片间隔可能保留上次读数。",12,false);
   a.add(root,hint,27,4);
-  show(700,374,false);focus.requestFocus();
+  show(780,412,false);focus.requestFocus();
   now.post(new Runnable(){public void run(){
    if(!dialog.isShowing())return;
    long t=android.os.SystemClock.elapsedRealtime();
@@ -323,7 +323,7 @@ final class Sheets {
    boolean fresh=live&&last!=null&&t-last.time<4000&&last.time>=g.startAt;
    int goal=live?g.ahead:0;
    now.setText(!live?"仅用于直播":"当前可播 "+(fresh?StreamGuard.precise(last.values[1]," 秒"):"—")+"    ·    "+(goal>0?"目标 "+goal+" 秒":"预读关闭"));
-   lanes.setText(live?g.parallelInfo():"");
+   lanes.setText(live?g.parallelInfo()+"\n"+g.metrics()+"\n"+g.memoryInfo():"");
    rates.setText("实时读取 "+(fresh?StreamGuard.precise(last.values[3]," Mbps"):"—")+"    视频码率 "+(fresh?StreamGuard.precise(last.values[2]," Mbps"):"—"));
    if(!live)points.clear();
    chart.update(points,t,goal);
@@ -353,7 +353,7 @@ final class Sheets {
  }
  void performance(){
   pad();title(root,"性能与网络");
-  TextView stats=label("",12,false);a.add(root,stats,146,4);
+  TextView stats=label("",12,false);a.add(root,stats,178,4);
   String[] keys={"resilient","reconnect","backupLine","weakHd"};
   String[] labels={"动态缓冲（低余量短时 0.95×）","直播断流自动恢复","断流后尝试同台备用线路","超高清频繁卡顿时切换同台高清"};
   for(int i=0;i<keys.length;i++){
@@ -378,7 +378,7 @@ final class Sheets {
    cleanRow.addView(btn("保留名单",()->child(()->child(parent).performance()).keepApps()),dp(130),-1);
    detail.setPadding(dp(8),0,0,0);a.add(root,detail,26,0);
   }
-  show(fire?640:580,fire?432:358,false);
+  show(706,fire?468:396,false);
   Runnable update=new Runnable(){
    long wall=android.os.SystemClock.elapsedRealtime(),cpu=android.os.Process.getElapsedCpuTime();
    public void run(){

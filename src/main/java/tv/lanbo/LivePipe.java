@@ -6,6 +6,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.regex.*;
 import android.util.Log;
+import static android.os.SystemClock.elapsedRealtime;
 
 // Per-tune loopback endpoint. Only the playlist's own TS objects are addressable.
 // The first range goes straight to mpv. Later ranges overlap within a bounded pool.
@@ -13,18 +14,43 @@ final class LivePipe implements Closeable {
  static final int K=1024;
  final int maxBlock;
  volatile int active,peak,blockKiB;
- volatile boolean full;
+ volatile boolean full,urgent,prefetching,rescuing;
+ volatile int rescues,liveIndex=-3;
+ volatile double window,totalRate,edge=-1;
+ volatile boolean incompatible;
+ int ramp;
+ long nextProbe;
+ int misses;
+ static final android.util.LruCache<String,Boolean> known=new android.util.LruCache<>(48);
+ final Map<String,String> nextUrls=new HashMap<>();
+ final Map<String,Double> durations=new HashMap<>(),distance=new HashMap<>();
+ String nextUrl;
+ double duration;
+ long rescueAfter;
+ static long delay(int misses){return 1000L*(misses<=1?5:misses==2?15:misses==3?30:60);}
+ void rate(long bytes){
+  if(duration<=0||bytes<=0)return;
+  double bits=8.*bytes/duration;
+  if(bits<10000||bits>500000000)return;
+  totalRate=totalRate==0?bits:totalRate*.75+bits*.25;
+ }
+ String options(){
+  return BufferPolicy.SEGMENT_OPTIONS.replace("http_multiple=1","http_multiple=0")+",live_start_index="+liveIndex;
+ }
  volatile String sourceState="正在读取清单";
  volatile int pressure;
+ void releaseIdle(){synchronized(idle){idle.clear();}}
  void tune(long now,BufferPolicy policy,boolean sufficient){
   full=sufficient;
+  int prior=pressure;
   pressure=now<policy.criticalUntil?2:now<policy.trimUntil?1:0;
   parallel=policy.pressureLanes(now,lanes);
+  if(pressure>prior)releaseIdle();
  }
  synchronized void beginRead(){active++;peak=Math.max(peak,active);}
  synchronized void endRead(){active--;}
  int block(long size){
-  int cap=pressure==2?256*K:pressure==1?512*K:maxBlock;
+  int cap=pressure==2?256*K:pressure==1||urgent?512*K:maxBlock;
   // Quantize to avoid reallocating the pool for small changes in bitrate.
   int bytes=128*K;
   while(bytes<cap && (long)bytes*lanes*2<size)bytes*=2;
@@ -32,11 +58,13 @@ final class LivePipe implements Closeable {
  }
  String reason(){
   if(closed)return "补流已关闭";
-  if(!sourceState.isEmpty())return sourceState;
-  if(pressure==2)return "严重内存压力，暂限 2 路";
-  if(pressure==1)return "内存压力，缩小分块";
+  if(rescuing)return "救援阻塞块";
   if(full)return "余量达标，按需读取";
-  if(active==0)return "等待读取";
+  if(!sourceState.isEmpty())return sourceState;
+  if(pressure==2)return "内存保护，限 "+parallel+" 路";
+  if(pressure==1)return "内存压力，缩小分块";
+  if(urgent&&active>0)return "优先回填";
+  if(active==0)return edge==0?"等待新分片":"等待播放器读取";
   return "并行补流";
  }
  static final Pattern RANGE=Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)",Pattern.CASE_INSENSITIVE);
@@ -109,24 +137,48 @@ final class LivePipe implements Closeable {
    BufferedReader in=new BufferedReader(new InputStreamReader(stream,"UTF-8"));
    StringBuilder data=new StringBuilder();
    int count=0;
+   double span=0,seconds=0;
+   ArrayList<String> keys=new ArrayList<>();
+   ArrayList<Double> lengths=new ArrayList<>();
+   boolean fixed=false;
    for(String line;(line=in.readLine())!=null;){
     line=line.trim();
     if(data.length()+line.length()>131072||count>100)throw new IOException();
     if(line.startsWith("#")){
+     if(line.startsWith("#EXTINF:")){
+      seconds=Double.parseDouble(line.substring(8).split(",",2)[0]);
+      if(!(seconds>0&&seconds<=3600))seconds=0;
+     }
+     if(line.startsWith("#EXT-X-START:"))fixed=true;
      if(line.contains("URI=")||line.startsWith("#EXT-X-KEY")||line.startsWith("#EXT-X-ENDLIST")||
-        line.startsWith("#EXT-X-BYTERANGE")||line.startsWith("#EXT-X-STREAM-INF"))throw new IOException();
+        line.startsWith("#EXT-X-BYTERANGE")||line.startsWith("#EXT-X-STREAM-INF")){incompatible=true;throw new IOException();}
     }else if(!line.isEmpty()){
      URL u=new URL(c.getURL(),line);
      if(!u.getPath().toLowerCase(Locale.ROOT).endsWith(".ts")||
-        !("http".equals(u.getProtocol())||"https".equals(u.getProtocol())))throw new IOException();
+        !("http".equals(u.getProtocol())||"https".equals(u.getProtocol()))){incompatible=true;throw new IOException();}
      String route=prefix+(++id)+".ts";
      routes.put(route,u.toExternalForm());
-     if(routes.size()>256)routes.remove(routes.keySet().iterator().next());
+     if(routes.size()>256){
+      String key=routes.keySet().iterator().next();
+      routes.remove(key);nextUrls.remove(key);durations.remove(key);distance.remove(key);
+     }
+     if(!keys.isEmpty())nextUrls.put(keys.get(keys.size()-1),u.toExternalForm());
+     keys.add(route);lengths.add(seconds);seconds=0;
      count++;line=route;
     }
     data.append(line).append('\n');
    }
    if(count==0||data.indexOf("#EXTM3U")!=0||data.indexOf("#EXTINF:")<0)throw new IOException();
+   int depth=0;
+   for(int i=count-1;i>=0;i--){
+    String key=keys.get(i);
+    distance.put(key,span);durations.put(key,lengths.get(i));
+    if(span<lanes*2.5)depth++;
+    span+=lengths.get(i);
+   }
+   window=span;
+   if(!fixed&&pressure==0&&span>0&&!lengths.contains(0.0))
+    liveIndex=-Math.min(count,Math.max(3,Math.min(depth,20)));
    return data.toString().getBytes("UTF-8");
   }finally{done(c);}
  }
@@ -149,6 +201,7 @@ final class LivePipe implements Closeable {
    header(out,"application/vnd.apple.mpegurl",data.length);out.write(data);
   }else{
    String url=routes.get(args[1]);if(url==null)return;
+   nextUrl=nextUrls.get(args[1]);duration=durations.get(args[1]);edge=distance.get(args[1]);
    segment(url,out);
   }
  }
@@ -161,58 +214,141 @@ final class LivePipe implements Closeable {
      Long.parseLong(m.group(1))!=start||Long.parseLong(m.group(2))!=Math.min(end,total-1))throw new IOException();
   return total;
  }
+ // One speculative head, never a second full segment. Transfer ownership
+ // to the feed thread only after the request has finished warming up.
+ final class Warm {
+  final String url;
+  volatile HttpURLConnection connection;
+  volatile BufferedInputStream stream;
+  volatile boolean discard,ready,ranged;
+  volatile long stamp;
+  Warm(String u){url=u;}
+  void run(){
+   prefetching=true;
+   try{
+    if(closed||discard||pressure!=0)return;
+    ranged=elapsedRealtime()>=nextProbe;
+    connection=open(url,ranged?0:-1,256*K-1);
+    beginRead();
+    try{
+     int code=connection.getResponseCode();
+     if(code!=200&&code!=206)return;
+     if(code==206)verify(connection,0,256*K-1,-1);
+     stream=new BufferedInputStream(connection.getInputStream(),64*K);
+     stream.mark(64*K);
+     int read=0;
+     while(read<64*K&&!discard&&!closed){
+      int n=stream.read(warmScratch,0,Math.min(warmScratch.length,64*K-read));
+      if(n<0)break;
+      read+=n;
+      if(code==200&&read>=32*K)break;
+     }
+     if(read==0)return;
+     stream.reset();stamp=elapsedRealtime();ready=true;
+    }finally{endRead();}
+   }catch(IOException ignored){}
+   finally{prefetching=false;if(!ready||discard||closed)release();}
+  }
+  synchronized void release(){
+   discard=true;
+   if(connection!=null){done(connection);connection=null;}
+  }
+ }
+ final byte[] warmScratch=new byte[8192];
+ Warm warm;
+ void prefetch(){
+  if(warm!=null||prefetching||closed||full||pressure!=0||parallel<2||nextUrl==null||active>=parallel||rescuing)return;
+  warm=new Warm(nextUrl);workers.execute(warm::run);
+ }
+ final ThreadLocal<byte[]> chunks=new ThreadLocal<>();
  final class Part {
   final byte[] buf;
   final int length;
+  final String url,tag;
+  final long pos,size;
   int published;
-  boolean failed;
-  synchronized void publish(int n){published=n;notifyAll();}
-  void pump(OutputStream out)throws Exception{
-   int sent=0;
-   while(sent<length){
-    int n;
-    synchronized(this){
-     while(!closed&&!failed&&sent==published)wait(250);
-     if(closed||failed)throw new IOException();
-     n=published;
-    }
-    out.write(buf,sent,n-sent);
-    sent=n;
-   }
-   task.get();
-  }
+  volatile boolean cancelled;
+  volatile HttpURLConnection primary,secondary;
+  boolean failed,hedged;
+  int running=1;
+  long progress=elapsedRealtime();
   final Future<?> task;
+  Future<?> rescue;
   Part(String url,long pos,long size,String tag){
-   int bytes=block(size);
-   blockKiB=bytes/K;
+   this.url=url;this.pos=pos;this.size=size;this.tag=tag;
+   int bytes=block(size);blockKiB=bytes/K;
    length=(int)Math.min(bytes,size-pos);
-   if(!idle.isEmpty()&&idle.peekFirst().length!=bytes)idle.clear();
-   buf=idle.isEmpty()?new byte[bytes]:idle.removeFirst();
-   task=workers.submit(()->{
-    boolean complete=false;
-    try{
+   synchronized(idle){
+    if(!idle.isEmpty()&&idle.peekFirst().length!=bytes)idle.clear();
+    buf=idle.isEmpty()?new byte[bytes]:idle.removeFirst();
+   }
+   task=workers.submit(()->fetch(false));
+  }
+  void cancel(){
+   cancelled=true;task.cancel(true);if(rescue!=null)rescue.cancel(true);
+   if(!closed&&hedged){
+    HttpURLConnection x=primary,y=secondary;
+    if(x!=null||y!=null)try{workers.execute(()->{
+     if(x!=null)x.disconnect();
+     if(y!=null)y.disconnect();
+    });}catch(RejectedExecutionException ignored){}
+   }
+  }
+  void fetch(boolean spare){
+   try{
     int have=0;
-    for(int attempt=0;!closed;attempt++){
+    synchronized(this){if(spare)have=published;}
+    byte[] temp=chunks.get();if(temp==null){temp=new byte[32*K];chunks.set(temp);}
+    for(int attempt=0;!closed&&!cancelled;attempt++){
      HttpURLConnection c=open(url,pos+have,pos+length-1);
+     if(spare)secondary=c;else primary=c;
      if(tag!=null)c.setRequestProperty("If-Range",tag);
      beginRead();
      try{
       verify(c,pos+have,pos+length-1,size);
       try(InputStream in=c.getInputStream()){
-       while(have<length&&!closed){
-        int n=in.read(buf,have,Math.min(65536,length-have));
+       while(!closed&&!cancelled&&have<length){
+        int n=in.read(temp,0,Math.min(temp.length,length-have));
         if(n<0)throw new EOFException();
-        have+=n;
-        if(have==length||have-published>=32768)publish(have);
+        synchronized(this){
+         if(cancelled||published==length)return;
+         int from=Math.max(have,published);
+         if(have+n>from)System.arraycopy(temp,from-have,buf,from,have+n-from);
+         have+=n;
+         if(have==length||have-published>=32*K){published=have;progress=elapsedRealtime();notifyAll();}
+        }
        }
       }
-      complete=true;return null;
-     }catch(IOException e){if(attempt!=0)throw e;}
-     finally{endRead();done(c);}
+      return;
+     }catch(IOException e){if(spare||attempt!=0)return;}
+     finally{if(spare)secondary=null;else primary=null;endRead();done(c);}
     }
-    throw new IOException();
-    }finally{if(!complete)synchronized(this){failed=true;notifyAll();}}
-   });
+   }catch(IOException ignored){}
+   finally{
+    synchronized(this){if(--running==0&&published<length)failed=true;notifyAll();}
+    if(spare)rescuing=false;
+   }
+  }
+  void pump(OutputStream out)throws Exception{
+   int sent=0;
+   while(sent<length){
+    int n;
+    synchronized(this){
+     while(!closed&&!failed&&sent==published){
+      long now=elapsedRealtime();
+      if(!hedged&&!rescuing&&pressure==0&&!full&&now>=rescueAfter&&active<parallel&&
+        now-progress>=(urgent?420:850)&&length-published>=32*K){
+       hedged=rescuing=true;running++;rescues++;rescueAfter=now+5000;
+       rescue=workers.submit(()->fetch(true));
+      }
+      wait(125);
+     }
+     if(closed||failed)throw new IOException();
+     n=published;
+    }
+    out.write(buf,sent,n-sent);sent=n;
+   }
+   if(hedged)cancel();else task.get();
   }
  }
  final byte[] scratch=new byte[65536];
@@ -229,52 +365,75 @@ final class LivePipe implements Closeable {
   peak=0;blockKiB=0;sourceState="探测分段支持";
   ArrayDeque<Part> parts=new ArrayDeque<>();
   int head=pressure==2?128*K:256*K;
-  HttpURLConnection firstRange=open(url,0,head-1);
+  Warm cached=warm;warm=null;
+  if(cached!=null&&(!cached.ready||pressure!=0||!cached.url.equals(url)||elapsedRealtime()-cached.stamp>3000)){
+   cached.discard=true;if(cached.ready)cached.release();cached=null;
+  }
+  boolean probe=cached!=null?cached.ranged:elapsedRealtime()>=nextProbe;
+  HttpURLConnection firstRange=cached!=null?cached.connection:open(url,probe?0:-1,head-1);
   beginRead();
   try{
    int status=firstRange.getResponseCode();
+   if(status==416||status==400||status==405){
+    done(firstRange);firstRange=open(url,-1,0);status=firstRange.getResponseCode();
+   }
    if(status==200){
-    sourceState="源站忽略 Range，单路读取";
+    if(probe){nextProbe=elapsedRealtime()+delay(++misses);ramp=4;}
+
+    sourceState="源站不支持分段，等待重试";
     String raw=firstRange.getHeaderField("Content-Length");
     header(out,"video/mp2t",raw==null?-1:Long.parseLong(raw));
-    try(InputStream in=firstRange.getInputStream()){
-     for(int n;!closed&&(n=in.read(scratch))!=-1;)out.write(scratch,0,n);
+    long received=0;
+    try(InputStream in=cached!=null?cached.stream:firstRange.getInputStream()){
+     for(int n;!closed&&(n=in.read(scratch))!=-1;){
+      out.write(scratch,0,n);received+=n;
+      if(received>=128*K&&!urgent)prefetch();
+     }
+     rate(received);
     }
     return;
    }
    size=verify(firstRange,0,head-1,-1);
+   rate(size);known.put(source,true);
+   misses=0;nextProbe=0;
+   int ceiling=ramp==0?lanes:Math.min(lanes,ramp);
+   if(ramp>0)ramp=ramp>=lanes?0:ramp+2;
    sourceState=size<=head+(long)(lanes-2)*block(size)?"分片较小，按需分块":"";
    String tag=firstRange.getHeaderField("ETag");
    if(tag!=null&&tag.startsWith("W/"))tag=null;
    header(out,"video/mp2t",size);
    long offset=head;
-   try(InputStream in=firstRange.getInputStream()){
+   try(InputStream in=cached!=null?cached.stream:firstRange.getInputStream()){
     int remain=(int)Math.min(head,size);
     while(remain>0&&!closed){
      int n=in.read(scratch,0,Math.min(remain,scratch.length));
      if(n<0)throw new EOFException();
      out.write(scratch,0,n);remain-=n;
+     if(offset>=size&&remain==0)prefetch();
      if(parts.isEmpty()&&offset<size&&remain<=head-64*K){
-      offset=enqueue(parts,url,size,tag,offset,parallel-1);
+      offset=enqueue(parts,url,size,tag,offset,Math.min(parallel,ceiling)-1);
      }
     }
    }
    endRead();done(firstRange);firstRange=null;
    while(!closed&&(offset<size||!parts.isEmpty())){
     // mpv applies backpressure through the socket at its configured cache limit.
-    offset=enqueue(parts,url,size,tag,offset,parallel);
+    offset=enqueue(parts,url,size,tag,offset,Math.min(parallel,ceiling));
+    if(offset>=size&&parts.size()<Math.min(parallel,ceiling)&&(!urgent||parts.size()==1))prefetch();
     if(parts.isEmpty())break;
     Part p=parts.getFirst();
     p.pump(out);
     parts.removeFirst();
     int free=Math.max(0,parallel-parts.size());
-    while(idle.size()>free)idle.removeLast();
-    if(idle.size()<free&&p.buf.length==block(size))idle.addLast(p.buf);
+    synchronized(idle){
+     while(idle.size()>free)idle.removeLast();
+     if(!p.hedged&&idle.size()<free&&p.buf.length==block(size))idle.addLast(p.buf);
+    }
    }
    if(!closed)Log.i("LanboPipe","lanes="+peak+" blockKiB="+blockKiB+" KiB="+size/1024+" ms="+(System.nanoTime()-start)/1000000);
   }finally{
    if(firstRange!=null){endRead();done(firstRange);}
-   for(Part p:parts)p.task.cancel(true);
+   for(Part p:parts)p.cancel();
   }
  }
 }
