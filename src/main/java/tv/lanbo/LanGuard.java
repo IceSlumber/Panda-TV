@@ -23,6 +23,8 @@ final class LanGuard {
  long next,lastRepair=-60000,lastGateway=-120000,wakeAt,lastPeer=-60000;
  volatile Link link;
  volatile String gatewayState="待检查";
+ volatile String peerState="等待唤醒";
+ int wakeId,peerRounds;boolean peerBusy;
  String state="等待服务",last="暂无访问";
  int lastHash;
  static final class Link {
@@ -70,9 +72,9 @@ final class LanGuard {
   public void onReceive(Context ctx,Intent i){wake();}
  };
  void wake(){
-  wakeAt=elapsedRealtime();log.log("进入前台或唤醒");next=0;
+  wakeId++;peerRounds=0;peerBusy=false;wakeAt=elapsedRealtime();peerState=wakeAt-lastPeer<60000?"近期已联系":"等待网络就绪";log.log("进入前台或唤醒");next=0;
   a.lanHandler.removeCallbacks(recheck);
-  for(int delay:new int[]{1000,5000,15000})a.lanHandler.postDelayed(recheck,delay);
+  for(int delay:new int[]{1000,5000,15000,30000,50000})a.lanHandler.postDelayed(recheck,delay);
  }
  void start(){
   wake();
@@ -100,7 +102,7 @@ final class LanGuard {
   Link l=link;
   if(l==null||!l.ip.equals(ip)){release();return;}
   if(!scope.equals(l.key)){
-   scope=l.key;release();next=0;lastGateway=-120000;gatewayState="待检查";errors=0;
+   scope=l.key;lastPeer=-60000;release();next=0;lastGateway=-120000;gatewayState="待检查";errors=0;
    log.log("网络接口更新 "+l.iface);
   }
   if(!a.guide.television||!l.wifi||!option("lock")){release();return;}
@@ -143,9 +145,11 @@ final class LanGuard {
   next=t+30000;busy=true;int token=epoch;
   Link l=link;
   boolean gateway=option("gateway")&&t-lastGateway>=90000;
-  boolean peers=option("peers")&&t-wakeAt<=20000&&t-lastPeer>=60000;
+  int wakeToken=wakeId;
+  boolean peers=option("peers")&&!peerBusy&&peerRounds<3&&t-wakeAt<=60000&&t-lastPeer>=60000;
+  if(peers)peerBusy=true;
   if(gateway)lastGateway=t;
-  if(peers)lastPeer=t;
+
   probes.execute(()->{
    long start=elapsedRealtime();
    boolean web=false,api=false;
@@ -175,18 +179,33 @@ final class LanGuard {
      lastRepair=elapsedRealtime();errors=0;rebuilds++;log.log("连续自检失败，重建管理服务");a.restartLan();
     }
    });
-   if(l==null||a.remote!=r||!l.ip.equals(r.ip)||l!=link&&!l.key.equals(scope))return;
-   if(gateway&&l.gateway!=null){
-    gatewayState=reachable(l,l.gateway)?"有响应":"未响应或禁用探测";
-   }
-   if(peers&&snapshot!=null&&r==a.remote&&l.key.equals(scope)){
-    JSONArray list=snapshot.optJSONArray("peers");
-    if(list!=null)for(int i=list.length()-1;i>=0&&a.remote==r&&option("peers");i--)try{
+   boolean valid=l!=null&&a.remote==r&&l.ip.equals(r.ip)&&l.key.equals(scope);
+   if(peers){
+    int tried=0,answers=0;
+    JSONArray list=valid&&ok&&snapshot!=null?snapshot.optJSONArray("peers"):null;
+    if(list!=null)for(int i=list.length()-1;i>=0&&a.remote==r&&option("peers")&&l.key.equals(scope);i--)try{
      JSONObject item=list.getJSONObject(i);
      if(item.optLong("age")>900)continue;
      InetAddress target=InetAddress.getByName(item.getString("ip"));
-     if(sameSubnet(l,target)&&!target.equals(l.local)&&!target.equals(l.gateway))reachable(l,target);
+     if(sameSubnet(l,target)&&!target.equals(l.local)&&!target.equals(l.gateway)){
+      tried++;if(reachable(l,target))answers++;
+     }
     }catch(Exception ignored){}
+    int count=tried,hits=answers;
+    a.lanHandler.post(()->{
+     if(token!=epoch||wakeToken!=wakeId)return;
+     peerBusy=false;
+     if(!a.active||a.remote!=r||!option("peers")||!valid||!l.key.equals(scope))return;
+     if(count==0){peerState=list==null?"等待自检完成":"暂无近期同网段设备";return;}
+     peerRounds++;
+     peerState="已联系 "+count+" 台 · 响应 "+hits+" 台 · 第 "+peerRounds+" 轮";
+     log.log(peerState);
+     if(hits==count||peerRounds>=3)lastPeer=elapsedRealtime();
+    });
+   }
+   if(!valid)return;
+   if(gateway&&l.gateway!=null){
+    gatewayState=reachable(l,l.gateway)?"有响应":"未响应或禁用探测";
    }
   });
  }
@@ -203,7 +222,7 @@ final class LanGuard {
   }catch(Exception ignored){return false;}
  }
  void stop(){
-  epoch++;busy=false;errors=0;release();
+  epoch++;busy=peerBusy=false;errors=0;release();
   a.lanHandler.removeCallbacks(recheck);a.lanHandler.removeCallbacks(networkRefresh);
   if(registered){a.unregisterReceiver(screen);registered=false;}
   if(callback!=null)try{a.getSystemService(ConnectivityManager.class).unregisterNetworkCallback(callback);}catch(RuntimeException ignored){}

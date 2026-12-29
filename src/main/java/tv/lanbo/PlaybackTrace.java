@@ -17,12 +17,16 @@ final class PlaybackTrace {
   Point(long t,int c,String n,String k,double... v){
    time=t;wall=System.currentTimeMillis();channel=c;name=n;kind=k;values=v;
   }
-  String transfer;
+  String transfer,pace,constraint;
+  double trend=Double.NaN;
+  static final String[] keys={"position","buffer","video","read","drops","waiting","age","limit","tier","flow","earlyProtection","avOffsetMs","reserve","target",
+    "playSpeed","slowSeconds","capacity","network","effective","totalRate","used","free","eta","lanes","parallel","active","peak","blocked","rescueWins","rescueFailed","rescueCancelled","writeMs","window","edge","damaged","failures","firstMs","requests","reused","prefetch","timeoutMs","pressure","segmentMbps","checkedTs","tsSkips"};
   JSONObject json()throws JSONException{
    JSONObject o=new JSONObject().put("t",time).put("wall",wall).put("ch",channel).put("name",name).put("kind",kind);
    if(transfer!=null)o.put("transfer",transfer);
    if(kind.equals("sample")){
-    String[] keys={"position","buffer","video","read","drops","waiting","age","limit","tier","flow","earlyProtection","avOffsetMs","reserve","target"};
+    o.put("paceReason",pace).put("constraint",constraint);
+    if(!Double.isNaN(trend)&&!Double.isInfinite(trend))o.put("trend",Math.round(trend*1000)/1000.);
     for(int i=0;i<keys.length;i++){
      double v=values[i];
      if(v>=0&&!Double.isInfinite(v))o.put(keys[i],Math.round(v*1000)/1000.0);
@@ -51,8 +55,17 @@ final class PlaybackTrace {
   lastError=0;
   mark("选台",false);
  }
- synchronized void sample(long t,double pos,double buffer,double rate,double speed,int drops,boolean waiting,long age,int limit,int tier,double flow,boolean protect,double skew,boolean reserve,int target,String transfer){
-  Point point=new Point(t,channel,name,"sample",pos,buffer,rate/1e6,speed/125000,drops,waiting?1:0,age,limit,tier,flow,protect?1:0,skew,reserve?1:0,target);point.transfer=transfer;add(point,false);
+ synchronized void sample(long t,double pos,double buffer,double rate,double speed,int drops,boolean waiting,long age,int limit,int tier,double flow,boolean protect,double skew,boolean reserve,int target,StreamGuard g){
+  LivePipe l=g.p.pipe;
+  Point point=new Point(t,channel,name,"sample",pos,buffer,rate/1e6,speed/125000,drops,waiting?1:0,age,limit,tier,flow,protect?1:0,skew,reserve?1:0,target,
+   g.playSpeed,g.refilling?(t-g.refillAt)/1000.:0,g.attainable,g.networkMbps,g.effective,g.policy.payload>0?g.policy.payload/1e6:-1,
+   g.used,g.policy.availableMiB,g.eta,l==null?-1:l.lanes,l==null?-1:l.parallel,l==null?-1:l.active,l==null?-1:l.peak,
+   l==null?-1:l.blocked,l==null?-1:l.wins,l==null?-1:l.failedRescues,l==null?-1:l.cancelledRescues,l==null?-1:l.writeMs,
+   l==null?-1:l.window,l==null?-1:l.edge,l==null?-1:l.damaged,l==null?-1:l.failures,l==null?-1:l.stats.firstMs,
+   l==null?-1:l.stats.requests,l==null?-1:l.stats.reused,l==null?-1:l.prefetching?1:0,l==null?-1:l.timeoutMs,
+   t<g.policy.criticalUntil?2:t<g.policy.trimUntil?1:0,l==null?-1:l.deliveryMbps,l==null?-1:l.checkedTs,l==null?-1:l.tsSkips);
+  point.transfer=l==null?g.p.directReason:l.reason();
+  point.pace=g.paceReason();point.constraint=g.constraint();point.trend=g.slope;add(point,false);
  }
  synchronized List<Point> current(long now){
   trim(now);

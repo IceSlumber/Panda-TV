@@ -50,6 +50,17 @@ final class Guide {
   previousDrops=drops;
  }
  final Runnable resumePump=this::pump;
+ // Keep the oldest capture. Put interrupted tiles back on this page only.
+ void shed(){
+  if(!visible||active.size()<2)return;
+  for(int i=active.size()-1;i>=1;i--){
+   Shot shot=active.get(i);
+   if(shot.sent&&SystemClock.elapsedRealtime()-shot.started>900)continue;
+   shot.stop();
+   if(tiles[shot.t.slot]==shot.t&&!shot.t.displayed)queue.addFirst(shot.t);
+  }
+  handler.removeCallbacks(resumePump);handler.postDelayed(resumePump,1500);
+ }
  void protect(String cause){
   if(visible&&ready<count)congested=true;
  }
@@ -69,14 +80,14 @@ final class Guide {
   scheduleExpiry();
  }
  boolean captureCurrent(Tile t){
-  if(Build.VERSION.SDK_INT<24||a.replaying!=null||t.index!=a.pos||a.player==null||!a.player.isPlaying()||!a.surface.getHolder().getSurface().isValid())return false;
+  if(Build.VERSION.SDK_INT<24||a.replaying!=null||a.player!=null&&!t.url.equals(a.player.currentUrl)||t.index!=a.pos||a.player==null||!a.player.isPlaying()||!a.surface.getHolder().getSurface().isValid())return false;
   Bitmap b;
   try{b=Bitmap.createBitmap(thumbW,thumbH,Bitmap.Config.ARGB_8888);}catch(OutOfMemoryError oom){trim();return false;}
   try{
    long tune=a.switched;
    PixelCopy.request(a.surface,b,code->{
-    if(!visible||tiles[t.slot]!=t||tune!=a.switched||t.index!=a.pos||a.replaying!=null||a.player==null||
-       !a.channels.get(t.index).url.equals(a.player.currentUrl)){b.recycle();return;}
+    if(!visible||tiles[t.slot]!=t||tune!=a.switched||t.index!=a.pos||a.replaying!=null||a.player==null){b.recycle();return;}
+    if(!t.url.equals(a.player.currentUrl)){b.recycle();queue.addLast(t);handler.post(this::pump);return;}
     if(code==PixelCopy.SUCCESS&&!damaged(b)){
      android.util.Log.i("LanboGrid","page="+(page+1)+" index="+(t.index+1)+" result=1 surface=true");
      queue.remove(t);remember(t,b);
@@ -294,7 +305,7 @@ final class Guide {
   boolean spare=a.player!=null&&a.player.isPlaying()&&a.player.guard.buffer>8
       &&!a.player.buffering&&!a.player.guard.waiting&&!congested
       &&SystemClock.elapsedRealtime()>=a.player.guard.policy.trimUntil;
-  if(spare){allowed=4;uhdLimit=4;}
+  if(spare&&!tiny){allowed=4;uhdLimit=4;}
   else if(a.player!=null&&a.player.guard.policy.protect)allowed=Math.min(allowed,1);
   else if(a.player!=null&&a.player.guard.policy.filling)allowed=Math.min(allowed,low?1:3);
   if(congested||a.player!=null&&(a.player.buffering||a.player.guard.waiting||
@@ -305,6 +316,7 @@ final class Guide {
   }
   if(a.player!=null){
    StreamGuard guard=a.player.guard;
+   if(guard.building&&!spare)allowed=Math.min(allowed,low?1:2);
    if(guard.forecastSince>0||SystemClock.elapsedRealtime()<guard.policy.trimUntil)allowed=1;
    if(guard.policy.emergency&&SystemClock.elapsedRealtime()<guard.policy.criticalUntil){
     handler.postDelayed(resumePump,1500);return;
@@ -393,7 +405,7 @@ final class Guide {
   };
   binding=link;
   try{
-   Intent intent=new Intent(a,GridService.class).putExtra("connections",4);
+   Intent intent=new Intent(a,GridService.class).putExtra("connections",tiny?2:4);
    if(a.bindService(intent,link,Context.BIND_AUTO_CREATE|Context.BIND_NOT_FOREGROUND))return;
   }catch(RuntimeException ignored){}
   ipc.post(()->lost(link));

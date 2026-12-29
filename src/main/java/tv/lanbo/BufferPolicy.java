@@ -142,18 +142,21 @@ final class BufferPolicy {
   cap=tiny?8:small?16:24;
   seconds=low?4:6;
  }
- void reset(long now){budgetSample=-1;tvBudget=0;dynamicMiB=0;payload=0;refillLeft=REFILL_MS;refillAfter=0;refillRuns=0;resetReserve();endWait();filling=heavy=extended=fullSmallWindow=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
+ void reset(long now){budgetSample=-1;tvBudget=0;dynamicMiB=0;payload=0;refillLeft=REFILL_MS;refillAfter=0;refillSpent=0;resetReserve();endWait();filling=heavy=extended=fullSmallWindow=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
  void trim(long now){trim(now,true);}
  void trim(long now,boolean critical){
   safeSamples=0;filling=false;level=lowSamples=0;
-  if(critical)criticalUntil=now+60000;
+  if(critical)criticalUntil=Math.max(criticalUntil,now+60000);
   trimUntil=Math.max(criticalUntil,now+15000);
  }
  int pressureMiB(long now){
   return now<criticalUntil||base==6?Math.min(base,8):32;
  }
  int pressureLanes(long now,int lanes){
-  return now<criticalUntil?Math.min(emergency?1:2,lanes):lanes;
+  if(now>=criticalUntil)return lanes;
+  if(emergency)return 1;
+  if(safeSamples>0&&base!=6)return Math.min(4,lanes);
+  return Math.min(2,lanes);
  }
  void stress(long now){
   stalls++;lastStress=now;lowSamples=0;
@@ -242,25 +245,32 @@ final class BufferPolicy {
  // Stop as soon as the reserve recovers. A second dip may use the remainder.
  static final long REFILL_MS=40000;
  long refillLeft=REFILL_MS,refillAfter;
- int refillRuns;
+ long refillSpent;
+ int safeGoal(int mode){return Math.min(goal(mode),6+2*mode);}
+ boolean pacedRefill(int mode,long now,long age,double current,double flow,boolean active){
+  if(!heavy||base==6||now<trimUntil||age<(mode==2?1500:2500)||current<0||flow<0)return false;
+  int target=safeGoal(mode);
+  if(active)return current<target;
+  if(now<refillAfter||refillLeft<3000)return false;
+  double start=mode==0?2:mode==1?4:target-1;
+  return current<Math.min(Math.max(.8,start),target*.9)&&flow<(mode==0?1.05:mode==1?1.12:1.18);
+ }
  void finishRefill(long now,long elapsed){
+  refillSpent+=Math.max(0,elapsed);
   refillLeft=Math.max(0,refillLeft-Math.max(0,elapsed));
   refillAfter=now+3000;
  }
- boolean refill(long now,long age,double before,double current,double flow,boolean active){
-  if(!heavy||base==6||now<trimUntil||age<2500||current<0||flow<0)return false;
-  if(active)return current<2.5;
-  if(refillRuns>=2||now<refillAfter||refillLeft<3000||age>60000||
-      before<0||before>=1.65||current>=1.4||flow>1.25)return false;
-  refillRuns++;
-  return true;
- }
- // With adaptive buffering enabled, bank at most ten seconds of extra
- // live delay over the tune. Return to 1x as soon as the reserve is full.
- boolean deepRefill(long now,long age,double current,double flow,boolean active){
-  if(!heavy||base==6||now<trimUntil||age<1500||current<0||flow<0)return false;
-  if(active)return current<goal(2);
-  return now>=refillAfter&&refillLeft>=3000&&current<goal(2)-Math.min(2,goal(2)*.2)&&flow<1.18;
+ // Slow only under refill pressure. Keep the full network prefetch goal.
+ static double refillSpeed(int target,double seconds,double flow,double average,double prior){
+  int ceiling=Math.min(10,target);
+  if(!(seconds>=0&&seconds<ceiling&&flow>=0))return 1;
+  if(flow>=1.25&&average>=1.18)return 1;
+  // Recover immediately on the way up, require a real dip on the way down.
+  if(prior>=1&&seconds>=ceiling-Math.min(.5,ceiling*.1))return 1;
+  if(seconds<2&&(prior!=.97||seconds<1.8))return .95;
+  if(seconds<5&&(prior!=.98||seconds<4.7))return .97;
+  if(seconds<8&&(prior!=.99||seconds<7.6))return .98;
+  return .99;
  }
  boolean filling;
  void rendered(long now){

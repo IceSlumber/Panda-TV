@@ -28,7 +28,7 @@ final class LivePipe implements Closeable {
  }
  synchronized void throughput(long bytes,long ms){
   completed++;
-  if(!smart||pressure>0||full||bytes<512*K||ms<80||misses>0)return;
+  if(!smart||building||urgent||pressure>0||full||bytes<512*K||ms<80||misses>0)return;
   long now=elapsedRealtime();
   double rate=bytes*8./ms;
   if(adaptive<lanes){
@@ -52,15 +52,29 @@ final class LivePipe implements Closeable {
    return new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ",Locale.US).parse(v.substring(0,19)+v.substring(cut)).getTime();
   }catch(Exception ignored){return 0;}
  }
- final int maxBlock;
+ volatile int maxBlock;
  volatile int active,peak,blockKiB;
- volatile boolean full,urgent,prefetching,rescuing;
+ volatile boolean full,urgent,prefetching,rescuing,building;
+ volatile int checkedTs,tsSkips,badRun;
+ volatile int wins,cancelledRescues,failedRescues,blocked,writeMs;
+ volatile double deliveryMbps;
+ private Part rescueOwner;
+ synchronized boolean claim(Part part,long now){
+  if(closed||rescueOwner!=null||now<rescueAfter)return false;
+  rescueOwner=part;rescuing=true;rescues++;rescueAfter=now+5000;return true;
+ }
+ synchronized void release(Part part,int outcome){
+  if(rescueOwner!=part)return;
+  rescueOwner=null;rescuing=false;
+  if(outcome>0)wins++;else if(outcome<0)failedRescues++;else cancelledRescues++;
+ }
  volatile int rescues,liveIndex=-3;
  volatile double window,totalRate,edge=-1;
  volatile boolean incompatible;
  int ramp;
  long nextProbe;
  int misses;
+ static final android.util.LruCache<String,Long> noRangeUntil=new android.util.LruCache<>(48);
  static final android.util.LruCache<String,Boolean> known=new android.util.LruCache<>(48);
  final Map<String,String> nextUrls=new HashMap<>();
  final Map<String,Double> durations=new HashMap<>(),distance=new HashMap<>();
@@ -84,14 +98,21 @@ final class LivePipe implements Closeable {
   full=sufficient;
   int prior=pressure;
   pressure=now<policy.criticalUntil?2:now<policy.trimUntil?1:0;
-  if(!smart||now>=trialUntil&&adaptive!=lanes){adaptive=lanes;coolUntil=now+30000;average=0;slow=observations=0;}
+  if(!smart||(building||urgent||now>=trialUntil)&&adaptive!=lanes){adaptive=lanes;coolUntil=now+30000;average=0;slow=observations=0;}
   parallel=Math.min(adaptive,policy.pressureLanes(now,lanes));
-  if(pressure>prior)releaseIdle();
+  if(pressure>prior){
+   releaseIdle();
+   Warm w=warm;
+   if(w!=null){
+    w.discard=true;
+    if(w.ready){warm=null;try{workers.execute(w::release);}catch(RejectedExecutionException ignored){}}
+   }
+  }
  }
  synchronized void beginRead(){active++;peak=Math.max(peak,active);}
  synchronized void endRead(){active--;}
  int block(long size){
-  int cap=pressure==2?256*K:pressure==1||urgent?512*K:maxBlock;
+  int cap=pressure==2?128*K:pressure==1?256*K:urgent?512*K:maxBlock;
   // Quantize to avoid reallocating the pool for small changes in bitrate.
   int bytes=128*K;
   while(bytes<cap && (long)bytes*lanes*2<size)bytes*=2;
@@ -102,18 +123,18 @@ final class LivePipe implements Closeable {
   if(adaptive<lanes&&pressure==0)return "智能并发 "+adaptive+" 路试调";
   if(rescuing)return "救援阻塞块";
   if(full)return "余量达标，按需读取";
-  if(!sourceState.isEmpty())return sourceState;
   if(pressure==2)return "内存保护，限 "+parallel+" 路";
   if(pressure==1)return "内存压力，缩小分块";
+  if(!sourceState.isEmpty())return sourceState;
   if(urgent&&active>0)return "优先回填";
   if(active==0)return edge==0?"等待新分片":"等待播放器读取";
   return "并行补流";
  }
  static final Pattern RANGE=Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)",Pattern.CASE_INSENSITIVE);
  final String source;
- final int lanes,targetSeconds;
+ volatile int lanes,targetSeconds;
  final String prefix="/"+UUID.randomUUID()+"/";
- final ExecutorService workers;
+ final ThreadPoolExecutor workers;
  final Map<String,String> routes=new LinkedHashMap<>();
  final ArrayDeque<byte[]> idle=new ArrayDeque<>();
  final Set<StreamHttp> pending=Collections.newSetFromMap(new ConcurrentHashMap<StreamHttp,Boolean>());
@@ -128,8 +149,17 @@ final class LivePipe implements Closeable {
   targetSeconds=Math.max(1,Math.min(30,seconds));
   if(n!=4&&n!=6&&n!=8)throw new IllegalArgumentException();
   maxBlock=12*1024*1024/n;
-  source=src;lanes=n;parallel=adaptive=n;
-  workers=Executors.newFixedThreadPool(n,r->new Thread(r,"LiveRange"));
+  source=src;Long skip=noRangeUntil.get(src);if(skip!=null)nextProbe=skip;lanes=n;parallel=adaptive=n;
+  workers=new ThreadPoolExecutor(n,8,12,TimeUnit.SECONDS,new LinkedBlockingQueue<>(),r->new Thread(r,"LiveRange"));
+  workers.allowCoreThreadTimeOut(true);
+ }
+ synchronized void resize(int n,int seconds){
+  targetSeconds=seconds;
+  if(n==lanes||closed||n<4||n>8)return;
+  maxBlock=12*1024*1024/n;
+  lanes=adaptive=parallel=n;trialUntil=0;average=0;observations=slow=0;
+  workers.setCorePoolSize(n);
+  releaseIdle();
  }
  void start(Ready ready){
   new Thread(()->{
@@ -253,8 +283,17 @@ final class LivePipe implements Closeable {
     segment(url,watch);
     if(!closed){
      Long wall=wallEnds.get(args[1]);mediaEnd=wall==null?0:wall;
-     if(watch.standard&&watch.skips>0){damaged++;sourceState="TS 连续性异常";}
-     throughput(watch.bytes,elapsedRealtime()-started);
+     if(watch.standard){
+      checkedTs++;tsSkips+=watch.skips;
+      if(watch.skips>0){damaged++;badRun++;sourceState=badRun>=2?"连续分片 TS 异常":"TS 连续性异常";}
+      else badRun=0;
+     }
+     long elapsed=Math.max(1,elapsedRealtime()-started);
+     writeMs=(int)(watch.writeNanos/1000000);
+     long transport=Math.max(1,elapsed-writeMs);
+     deliveryMbps=watch.bytes*.008/transport;
+     // Backpressure can overlap downloads. Exclude such samples from tuning.
+     if(writeMs*5<elapsed)throughput(watch.bytes,transport);
     }
    }catch(Exception ex){if(!closed)failures++;throw ex;}
   }
@@ -275,7 +314,7 @@ final class LivePipe implements Closeable {
   volatile StreamHttp connection;
   volatile BufferedInputStream stream;
   volatile boolean discard,ready,ranged;
-  volatile long stamp;
+  volatile long stamp;int warmed;
   Warm(String u){url=u;}
   void run(){
    prefetching=true;
@@ -294,11 +333,11 @@ final class LivePipe implements Closeable {
      while(read<64*K&&!discard&&!closed){
       int n=stream.read(warmScratch,0,Math.min(warmScratch.length,64*K-read));
       if(n<0)break;
-      read+=n;
+      stats.bytes.addAndGet(n);read+=n;
       if(code==200&&read>=32*K)break;
      }
      if(read==0)return;
-     stream.reset();stamp=elapsedRealtime();ready=true;
+     warmed=read;stream.reset();stamp=elapsedRealtime();ready=true;
     }finally{endRead();}
    }catch(IOException ignored){}
    finally{prefetching=false;if(!ready||discard||closed)release();}
@@ -309,7 +348,7 @@ final class LivePipe implements Closeable {
   }
  }
  final byte[] warmScratch=new byte[8192];
- Warm warm;
+ volatile Warm warm;
  void prefetch(){
   if(warm!=null||prefetching||closed||full||pressure!=0||parallel<2||nextUrl==null||active>=parallel||rescuing)return;
   warm=new Warm(nextUrl);workers.execute(warm::run);
@@ -332,14 +371,22 @@ final class LivePipe implements Closeable {
    this.url=url;this.pos=pos;this.size=size;this.tag=tag;
    int bytes=block(size);blockKiB=bytes/K;
    length=(int)Math.min(bytes,size-pos);
+   byte[] reuse=null;
    synchronized(idle){
-    if(!idle.isEmpty()&&idle.peekFirst().length!=bytes)idle.clear();
-    buf=idle.isEmpty()?new byte[bytes]:idle.removeFirst();
+    for(Iterator<byte[]> it=idle.iterator();it.hasNext();){
+     byte[] b=it.next();if(b.length==bytes){reuse=b;it.remove();break;}
+    }
+    int cap=pressure==0?maxBlock:pressure==1?256*K:128*K;
+    int room=Math.max(0,parallel-1)*cap;
+    for(byte[] b:idle)room-=b.length;
+    while(!idle.isEmpty()&&room<0)room+=idle.removeLast().length;
    }
+   buf=reuse==null?new byte[bytes]:reuse;
    task=workers.submit(()->fetch(false));
   }
   void cancel(){
    cancelled=true;task.cancel(true);if(rescue!=null)rescue.cancel(true);
+   if(hedged)release(this,0);
    if(!closed&&hedged){
     StreamHttp x=primary,y=secondary;
     if(x!=null||y!=null)try{workers.execute(()->{
@@ -365,12 +412,13 @@ final class LivePipe implements Closeable {
        while(!closed&&!cancelled&&have<length){
         int n=in.read(temp,0,Math.min(temp.length,length-have));
         if(n<0)throw new EOFException();
+        stats.bytes.addAndGet(n);
         synchronized(this){
          if(cancelled||published==length)return;
          int from=Math.max(have,published);
          if(have+n>from)System.arraycopy(temp,from-have,buf,from,have+n-from);
          have+=n;
-         if(have==length||have-published>=32*K){published=have;progress=elapsedRealtime();notifyAll();}
+         if(have==length||have-published>=32*K){if(have==length&&hedged)release(this,spare?1:0);published=have;progress=elapsedRealtime();notifyAll();}
         }
        }
       }
@@ -381,7 +429,7 @@ final class LivePipe implements Closeable {
    }catch(IOException ignored){}
    finally{
     synchronized(this){if(--running==0&&published<length)failed=true;notifyAll();}
-    if(spare)rescuing=false;
+    if(spare)release(this,cancelled?0:-1);
    }
   }
   void pump(OutputStream out)throws Exception{
@@ -391,15 +439,17 @@ final class LivePipe implements Closeable {
     synchronized(this){
      while(!closed&&!failed&&sent==published){
       long now=elapsedRealtime();
+      if(now-progress>=(urgent?350:750))blocked=1;
       if(!hedged&&!rescuing&&pressure==0&&!full&&now>=rescueAfter&&active<parallel&&
-        now-progress>=(urgent?420:850)&&length-published>=32*K){
-       hedged=rescuing=true;running++;rescues++;rescueAfter=now+5000;
-       rescue=workers.submit(()->fetch(true));
+        now-progress>=(urgent?420:850)&&length-published>=32*K&&claim(this,now)){
+       hedged=true;running++;
+       try{rescue=workers.submit(()->fetch(true));}
+       catch(RejectedExecutionException e){running--;release(this,-1);}
       }
       wait(125);
      }
      if(closed||failed)throw new IOException();
-     n=published;
+     blocked=0;n=published;
     }
     out.write(buf,sent,n-sent);sent=n;
    }
@@ -420,12 +470,13 @@ final class LivePipe implements Closeable {
   peak=0;blockKiB=0;sourceState="探测分段支持";
   ArrayDeque<Part> parts=new ArrayDeque<>();
   int head=pressure==2?128*K:256*K;
-  Warm cached=warm;warm=null;
-  if(cached!=null&&(!cached.ready||pressure!=0||!cached.url.equals(url)||elapsedRealtime()-cached.stamp>3000)){
+  Warm cached;synchronized(this){cached=warm;warm=null;}
+  if(cached!=null&&(cached.discard||!cached.ready||pressure!=0||!cached.url.equals(url)||elapsedRealtime()-cached.stamp>3000)){
    cached.discard=true;if(cached.ready)cached.release();cached=null;
   }
   boolean probe=cached!=null?cached.ranged:elapsedRealtime()>=nextProbe;
   StreamHttp firstRange=cached!=null?cached.connection:open(url,probe?0:-1,head-1);
+  int prepaid=cached==null?0:cached.warmed;
   beginRead();
   try{
    int status=firstRange.getResponseCode();
@@ -433,7 +484,7 @@ final class LivePipe implements Closeable {
     done(firstRange);firstRange=open(url,-1,0);status=firstRange.getResponseCode();
    }
    if(status==200){
-    if(probe){nextProbe=elapsedRealtime()+delay(++misses);ramp=4;}
+    if(probe){nextProbe=elapsedRealtime()+delay(++misses);noRangeUntil.put(source,nextProbe);ramp=4;}
 
     sourceState="源站不支持分段，等待重试";
     String raw=firstRange.getHeaderField("Content-Length");
@@ -441,6 +492,7 @@ final class LivePipe implements Closeable {
     long received=0;
     try(InputStream in=cached!=null?cached.stream:firstRange.getInputStream()){
      for(int n;!closed&&(n=in.read(scratch))!=-1;){
+      stats.bytes.addAndGet(Math.max(0,n-prepaid));prepaid=Math.max(0,prepaid-n);
       out.write(scratch,0,n);received+=n;
       if(received>=128*K&&!urgent)prefetch();
      }
@@ -451,24 +503,23 @@ final class LivePipe implements Closeable {
    }
    size=verify(firstRange,0,head-1,-1);
    rate(size);known.put(source,true);
-   misses=0;nextProbe=0;
+   misses=0;nextProbe=0;noRangeUntil.remove(source);
    int ceiling=ramp==0?lanes:Math.min(lanes,ramp);
    if(ramp>0)ramp=ramp>=lanes?0:ramp+2;
    sourceState=size<=head+(long)(lanes-2)*block(size)?"分片较小，按需分块":"";
    String tag=firstRange.getHeaderField("ETag");
    if(tag!=null&&tag.startsWith("W/"))tag=null;
    header(out,"video/mp2t",size);
-   long offset=head;
+   // A verified 206 already establishes the byte boundaries.
+   long offset=enqueue(parts,url,size,tag,head,Math.min(parallel,ceiling)-1);
    try(InputStream in=cached!=null?cached.stream:firstRange.getInputStream()){
     int remain=(int)Math.min(head,size);
     while(remain>0&&!closed){
      int n=in.read(scratch,0,Math.min(remain,scratch.length));
      if(n<0)throw new EOFException();
+     stats.bytes.addAndGet(Math.max(0,n-prepaid));prepaid=Math.max(0,prepaid-n);
      out.write(scratch,0,n);remain-=n;
      if(offset>=size&&remain==0)prefetch();
-     if(parts.isEmpty()&&offset<size&&remain<=head-64*K){
-      offset=enqueue(parts,url,size,tag,offset,Math.min(parallel,ceiling)-1);
-     }
     }
    }
    endRead();done(firstRange);firstRange=null;
@@ -482,14 +533,17 @@ final class LivePipe implements Closeable {
     parts.removeFirst();
     int free=Math.max(0,parallel-parts.size());
     synchronized(idle){
-     while(idle.size()>free)idle.removeLast();
-     if(!p.hedged&&idle.size()<free&&p.buf.length==block(size))idle.addLast(p.buf);
+     while(idle.size()>free||idle.size()>parallel/2)idle.removeLast();
+     if(pressure==0&&!p.hedged&&idle.size()<free&&p.buf.length==block(size)){
+      int pooled=0;for(byte[] b:idle)pooled+=b.length;
+      if(pooled+p.buf.length<=free*maxBlock)idle.addFirst(p.buf);
+     }
     }
    }
    if(!closed)Log.i("LanboPipe","lanes="+peak+" blockKiB="+blockKiB+" KiB="+size/1024+" ms="+(System.nanoTime()-start)/1000000);
   }finally{
    if(firstRange!=null){endRead();done(firstRange);}
-   for(Part p:parts)p.cancel();
+   blocked=0;for(Part p:parts)p.cancel();
   }
  }
 }

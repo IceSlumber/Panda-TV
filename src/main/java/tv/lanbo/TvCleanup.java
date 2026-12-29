@@ -30,17 +30,23 @@ final class TvCleanup {
   if(on)next.add(pkg);else next.remove(pkg);
   a.prefs.edit().putStringSet("keepPackages",next).apply();
  }
- boolean eligible(ApplicationInfo app){
+ Set<String> protectedApps(){
+  Set<String> result=new HashSet<>();
+  android.app.admin.DevicePolicyManager policy=a.getSystemService(android.app.admin.DevicePolicyManager.class);
+  if(policy==null)throw new IllegalStateException();
+  List<ComponentName> admins=policy.getActiveAdmins();
+  if(admins!=null)for(ComponentName c:admins)result.add(c.getPackageName());
+  return result;
+ }
+ boolean eligible(ApplicationInfo app){return eligible(app,protectedApps());}
+ boolean eligible(ApplicationInfo app,Set<String> protectedSet){
   if(app.uid<10000||app.uid>=20000||app.uid==android.os.Process.myUid()
     ||(app.flags&(ApplicationInfo.FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))!=0
     ||app.packageName.startsWith("com.amazon.")||app.packageName.startsWith("com.android.")
     ||app.packageName.startsWith("com.google.android."))return false;
   String[] group=a.getPackageManager().getPackagesForUid(app.uid);
   if(group==null||group.length!=1)return false;
-  android.app.admin.DevicePolicyManager policy=a.getSystemService(android.app.admin.DevicePolicyManager.class);
-  if(policy==null)return false;
-  List<ComponentName> admins=policy.getActiveAdmins();
-  if(admins!=null)for(ComponentName c:admins)if(app.packageName.equals(c.getPackageName()))return false;
+  if(protectedSet.contains(app.packageName))return false;
   return true;
  }
  boolean protectedRole(String pkg){
@@ -105,11 +111,12 @@ final class TvCleanup {
    try{
     ActivityManager am=a.getSystemService(ActivityManager.class);
     List<ApplicationInfo> apps=a.getPackageManager().getInstalledApplications(0);
+    Set<String> protectedSet=protectedApps();protectedSet.addAll(keep());
     long before=available(am);
     int sent=0,failed=0;
     for(ApplicationInfo app:apps){
      if(token!=generation)return;
-     if(!app.enabled||(app.flags&ApplicationInfo.FLAG_STOPPED)!=0||!allow(app.packageName))continue;
+     if(!app.enabled||(app.flags&ApplicationInfo.FLAG_STOPPED)!=0||protectedSet.contains(app.packageName)||!eligible(app,protectedSet)||protectedRole(app.packageName))continue;
      if(token!=generation||keep().contains(app.packageName))continue;
      try{am.killBackgroundProcesses(app.packageName);sent++;}
      catch(SecurityException denied){failed++;}

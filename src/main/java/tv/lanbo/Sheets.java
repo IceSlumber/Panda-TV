@@ -89,7 +89,7 @@ final class Sheets {
   content.addView(tabs,dp(168),-1);
   body=layout(false);body.setPadding(dp(22),dp(16),dp(22),dp(14));slot(content,body,0);
   LinearLayout brand=layout(false);
-  TextView logo=label(" 蓝波直播",20,true);logo.setTextColor(a.mint);a.add(brand,logo,27,0);
+  TextView logo=label("熊猫TV",20,true);a.pandaMark(logo,24);logo.setTextColor(a.mint);a.add(brand,logo,27,0);
   TextView version=label("  v"+BuildConfig.VERSION_NAME,12,false);
   version.setSingleLine();a.add(brand,version,18,0);a.add(tabs,brand,45,0);
   String[] choices={"画面比例","播放与缓存","节目源与回看","局域网管理"};
@@ -112,7 +112,7 @@ final class Sheets {
  }
  void confirmExit(){
   pad();
-  a.add(root,label("彻底退出蓝波直播？",20,true),36,0);
+  a.add(root,label("彻底退出熊猫TV？",20,true),36,0);
   a.add(root,label("将停止播放、预览和局域网管理，保留订阅和设置。",14,false),47,4);
   LinearLayout buttons=layout(true);a.add(root,buttons,42,10);
   TextView cancel=btn("取消",this::leave);
@@ -297,7 +297,7 @@ final class Sheets {
    String banner="网关 "+gw+" · "+(guard.option("gateway")?guard.gatewayState:"检测已关闭")+" · 自动恢复 "+guard.rebuilds+" 次";
    details.setText(banner+"\n正在读取访问记录…");
    guard.probes.execute(()->{
-    StringBuilder text=new StringBuilder(banner);
+    StringBuilder text=new StringBuilder(banner).append("\n唤醒联系 · ").append(guard.option("peers")?guard.peerState:"已关闭");
     try{
      if(r==null)throw new java.io.IOException();
      org.json.JSONObject data=new org.json.JSONObject(LanGuard.fetch(r,"/lan?detail"));
@@ -400,7 +400,7 @@ final class Sheets {
   TextView lanes=label("",12,false);a.add(stats,lanes,60,0);
   ReserveChart chart=new ReserveChart(a);space(stats,chart,5);
   a.add(stats,scale,21,4);
-  TextView hint=label("切换档位将重载直播。读取速度为估算值，分片间隔可能保留上次读数。",12,false);
+  TextView hint=label("秒数与 4/6/8 路档位可直接调整。开关缓存会重载直播。",12,false);
   a.add(root,hint,27,4);
   show(780,412,false);focus.requestFocus();
   now.post(new Runnable(){public void run(){
@@ -428,9 +428,10 @@ final class Sheets {
   ScrollView scroll=new ScrollView(a);space(root,scroll,8);
   LinearLayout list=layout(false);scroll.addView(list);
   android.content.pm.PackageManager pm=a.getPackageManager();
-  java.util.Set<String> saved=a.cleanup.keep();
+  java.util.Set<String> saved=a.cleanup.keep(),admins;
+  try{admins=a.cleanup.protectedApps();}catch(RuntimeException ex){a.toast("无法读取受保护应用");return;}
   for(android.content.pm.ApplicationInfo app:pm.getInstalledApplications(0)){
-   if(!a.cleanup.eligible(app))continue;
+   if(!a.cleanup.eligible(app,admins))continue;
    String pkg=app.packageName;
    boolean locked=a.cleanup.protectedRole(pkg);
    CheckBox b=new CheckBox(a);b.setTextSize(14);b.setTextColor(locked?a.muted:light);
@@ -460,7 +461,7 @@ final class Sheets {
   boolean fire=a.cleanup!=null&&TvCleanup.supported(a);
   TextView detail=fire?label(a.cleanup.summary(),12,false):null;
   if(fire){
-   CheckBox box=new CheckBox(a);box.setTextColor(a.mint);box.setText("打开蓝波时全局清理后台");
+   CheckBox box=new CheckBox(a);box.setTextColor(a.mint);box.setText("打开熊猫TV时全局清理后台");
    box.setChecked(a.cleanup.enabled());
    box.setOnCheckedChangeListener((v,on)->{
     a.cleanup.enable(on);detail.setText(a.cleanup.summary());

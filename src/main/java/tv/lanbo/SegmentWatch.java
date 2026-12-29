@@ -6,7 +6,7 @@ import java.io.*;
 final class SegmentWatch extends OutputStream {
  final OutputStream sink;
  final byte[] counters=new byte[8192],header=new byte[6];
- long bytes;
+ long bytes,writeNanos;
  int skips,sync;
  boolean standard;
  SegmentWatch(OutputStream out){sink=out;}
@@ -22,7 +22,7 @@ final class SegmentWatch extends OutputStream {
    }
    i+=step;
   }
-  bytes+=len;sink.write(b,off,len);
+  bytes+=len;long t=System.nanoTime();sink.write(b,off,len);writeNanos+=System.nanoTime()-t;
  }
  void packet(){
   if(header[0]!=0x47){if(standard)skips++;sync=0;return;}

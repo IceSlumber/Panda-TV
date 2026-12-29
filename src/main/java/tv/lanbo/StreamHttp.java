@@ -13,7 +13,15 @@ final class StreamHttp {
    .retryOnConnectionFailure(true).connectTimeout(2200,TimeUnit.MILLISECONDS)
    .eventListenerFactory(call->call.request().tag() instanceof Meter?(Meter)call.request().tag():okhttp3.EventListener.NONE)
    .build();
+ static final android.util.LruCache<Integer,OkHttpClient> profiles=new android.util.LruCache<>(12);
+ static OkHttpClient profile(int timeout){
+  OkHttpClient found=profiles.get(timeout);
+  if(found!=null)return found;
+  found=client.newBuilder().readTimeout(timeout,TimeUnit.MILLISECONDS).build();
+  profiles.put(timeout,found);return found;
+ }
  static final class Stats {
+  final java.util.concurrent.atomic.AtomicLong bytes=new java.util.concurrent.atomic.AtomicLong();
   volatile int requests,reused,connects,errors,firstMs,connectMs;
   volatile String protocol="";
   synchronized void acquired(boolean fresh,String proto,int ms){
@@ -56,9 +64,8 @@ final class StreamHttp {
   for(;;){
    try{
     Request r=builder.url(shortcut?hop.target:original).tag(new Meter(stats)).build();
-    OkHttpClient http=client.newBuilder().readTimeout(timeout,TimeUnit.MILLISECONDS)
-      .callTimeout(whole?0:Math.max(1,deadline-elapsedRealtime()),TimeUnit.MILLISECONDS).build();
-    call=http.newCall(r);
+    call=profile(timeout).newCall(r);
+    if(!whole)call.timeout().timeout(Math.max(1,deadline-elapsedRealtime()),TimeUnit.MILLISECONDS);
     if(cancelled){call.cancel();throw new InterruptedIOException();}
     Response result=call.execute();
     if(cancelled){result.close();throw new InterruptedIOException();}

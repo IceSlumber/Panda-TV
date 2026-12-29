@@ -100,6 +100,10 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   m.setPropertyString("vo","null");
   m.detachSurface();attached=false;
  }
+ // Session-only hints, invalidated when the physical network changes.
+ final android.util.LruCache<String,Long> incompatibleUntil=new android.util.LruCache<>(48);
+ final android.util.LruCache<String,Long> slowUntil=new android.util.LruCache<>(48);
+ String capabilityScope="";
  boolean decoderRecovery;
  void load(String url){
   decoderRecovery=false;
@@ -147,6 +151,14 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   boolean range=BufferPolicy.boundedHttp(pending,a.replaying==null,compatibility&&guard.reconnects==0)
       &&!a.guide.tiny&&BufferPolicy.lanes(a.cacheMode())>0
       &&pending.toLowerCase(java.util.Locale.ROOT).split("[?#]",2)[0].endsWith(".m3u8");
+  String scope=a.lanGuard.scope;
+  if(!capabilityScope.equals(scope)){
+   incompatibleUntil.evictAll();slowUntil.evictAll();LivePipe.noRangeUntil.evictAll();
+   LivePipe.known.evictAll();capabilityScope=scope;
+  }
+  Long skip=incompatibleUntil.get(pending);
+  boolean bypass=range&&skip!=null&&skip>SystemClock.elapsedRealtime();
+  if(bypass)range=false;
   useBound|=range;
   if(useBound!=bounded){
    // Route nested HLS requests through FFmpeg for its per-read timeout.
@@ -171,7 +183,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   counted=false;loadedAt=openedMs=decodeMs=0;
   String url=pending;pending=null;
   if(!range){
-   directReason=a.replaying!=null?"回看直连":a.cacheMode()==3?"预读关闭":a.guide.tiny?"极低内存设备":compatibility?"兼容直连":"非适用 HLS 直播";
+   directReason=bypass?"近期清单不兼容，暂用直连":a.replaying!=null?"回看直连":a.cacheMode()==3?"预读关闭":a.guide.tiny?"极低内存设备":compatibility?"兼容直连":"非适用 HLS 直播";
    startUrl(url);return;
   }
   directReason="清单探测超时";
@@ -180,13 +192,19 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   session.tune(SystemClock.elapsedRealtime(),guard.policy,false);
   pipe=session;
   Runnable fallback=()->{
-   if(!closed&&token==generation&&pipe==session){stopPipe();startUrl(url);if(!session.incompatible)scheduleProbe();}
+   if(!closed&&token==generation&&pipe==session){
+    if(session.incompatible)incompatibleUntil.put(url,SystemClock.elapsedRealtime()+90000);
+    else slowUntil.put(url,SystemClock.elapsedRealtime()+30000);
+    stopPipe();startUrl(url);if(!session.incompatible)scheduleProbe();
+   }
   };
-  ui.postDelayed(fallback,2200);
+  Long slow=slowUntil.get(url);
+  ui.postDelayed(fallback,slow!=null&&slow>SystemClock.elapsedRealtime()&&guard.reconnects==0?1200:2200);
   session.start(local->ui.post(()->{
    if(closed||generation!=token||pipe!=session)return;
    ui.removeCallbacks(fallback);
    if(local==null){directReason="清单不兼容或不可用";fallback.run();return;}
+   incompatibleUntil.remove(url);slowUntil.remove(url);
    m.setPropertyString("demuxer-lavf-o",session.options());
    startUrl(local);
   }));
@@ -223,7 +241,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
     if(closed||token!=generation||probing!=test)return;
     probing=null;
     if(ok){
-     LivePipe.known.put(currentUrl,true);confirmedUntil=SystemClock.elapsedRealtime()+90000;
+     LivePipe.known.put(currentUrl,true);LivePipe.noRangeUntil.remove(currentUrl);slowUntil.remove(currentUrl);confirmedUntil=SystemClock.elapsedRealtime()+90000;
      directReason="多路可用，缓冲耗尽时恢复";attempts=3;
     }else directReason="暂未恢复多路，后台重试";
     if(!test.incompatible)scheduleProbe();

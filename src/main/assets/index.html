@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>蓝波直播 · 局域网遥控器</title>
+<title>熊猫TV · 局域网遥控器</title>
 <style>
 :root{color-scheme:dark;--bg:#080f1c;--card:#111d2f;--line:#24354c;--text:#f0f5ff;--muted:#99adc5;--green:#62efd0;--blue:#20354d}
 *{box-sizing:border-box}body{margin:auto;max-width:1240px;padding:0 30px 28px;background:radial-gradient(ellipse at 12% 0,#122644,transparent 55%),var(--bg);color:var(--text);font:15px/1.5 system-ui,"Microsoft Yahei",sans-serif;min-height:100vh}
@@ -73,7 +73,7 @@ nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
 #netLine{color:var(--green);margin-top:8px;font-size:14px}#netBox .head{flex-wrap:wrap}
 @media(max-width:540px){header{gap:5px}.brand small{display:none}#link{font-size:12px;padding:7px 10px}.brand{font-size:17px}#netBox{padding:14px}}
 </style>
-<header><div class="brand"><svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#184965"/><path d="M9 8L27 20 9 32Z" fill="#549aff"/><path d="M17 8L35 20 17 32Z" fill="#60eed1"/></svg>蓝波直播<small>局域网遥控器</small></div><button class="tag" id="link" aria-controls="netBox" aria-expanded="false">正在连接</button></header>
+<header><div class="brand"><svg width="38" height="38" viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="22" fill="#18c8a9"/><g fill="#102331"><circle cx="22" cy="29" r="15"/><circle cx="78" cy="29" r="15"/><path fill="white" d="M50 18C72 18 90 35 90 58C90 77 72 86 50 86C28 86 10 77 10 58C10 35 28 18 50 18Z"/><ellipse cx="32" cy="52" rx="12" ry="15" transform="rotate(34 32 52)"/><ellipse cx="68" cy="52" rx="12" ry="15" transform="rotate(-34 68 52)"/><circle cx="34" cy="50" r="4" fill="white"/><path d="M62 44V56L73 50Z" fill="#65ffce"/><path d="M44 62Q44 59 50 59Q56 59 56 62Q56 64 50 67Q44 64 44 62"/><path d="M50 66V69M42 69Q46 75 50 69Q54 75 58 69" stroke="#102331" stroke-width="2.5" fill="none"/><path fill="#006550" d="M48 23Q52 8 69 8Q67 22 48 23M50 23Q37 23 36 12Q48 13 50 23"/></g></svg>熊猫TV<small>局域网遥控器</small></div><button class="tag" id="link" aria-controls="netBox" aria-expanded="false">正在连接</button></header>
 <section id="netBox" hidden><div class="head"><h3>局域网连接</h3><div class="row"><button id="netRefresh">访问记录</button><button id="netRetry" class="hot">立即重连</button></div></div><div id="netLine"></div><pre id="netEvents"></pre></section>
 <div id="msg" role="status"></div><div id="toast" role="status" hidden></div>
 <section id="login"><p>请保持播放器在前台，并连接到同一局域网。</p><button class="hot" id="go">重新连接</button></section>
@@ -354,7 +354,7 @@ async function showNetwork(){
   const d=await response.json();
   $('netEvents').textContent=['近 30 分钟  '+d.peers.length+' 个访问地址    实时通知  '+d.push+' 路    等待请求  '+d.queued,
    ...d.peers.map(x=>(x.mobile?'移动端':'浏览器')+' · '+x.age+' 秒前访问'),'','服务记录',...d.events].join('\n')
- }catch(e){$('netEvents').textContent='访问记录暂不可用。请确认电视正在运行蓝波。'}
+ }catch(e){$('netEvents').textContent='访问记录暂不可用。请确认电视正在运行熊猫TV。'}
  finally{clearTimeout(stop)}
 }
 $('link').onclick=()=>{const panel=$('netBox');panel.hidden=!panel.hidden;$('link').setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)showNetwork()};
@@ -458,7 +458,7 @@ async function send(op='status',value='',extra={}){
    $('secondsInput').value=s.cacheSeconds||[10,15,20][s.liveCache]||1;
    $('secondsValue').textContent=$('secondsInput').value+' 秒';
   }
-  $('cacheHint').textContent=s.liveCache===3?'已关闭预读和并行补流，仅保留播放必需缓冲。':'目标 '+(s.cacheSeconds||[10,15,20][s.liveCache])+' 秒 · 上限 '+[s.cacheBase,s.cachePlus,s.cacheMax][s.liveCache]+' MiB。切换后重载直播，并发和余量受源站、网络和内存限制。';
+  $('cacheHint').textContent=s.liveCache===3?'已关闭预读和并行补流，仅保留播放必需缓冲。':'目标 '+(s.cacheSeconds||[10,15,20][s.liveCache])+' 秒 · 上限 '+[s.cacheBase,s.cachePlus,s.cacheMax][s.liveCache]+' MiB。秒数与并发档位即时调整，开关缓存会重载直播。实际余量受源站、网络和内存限制。';
   $('reverseTune').textContent=s.reverseTune?'已开启':'已关闭';
   $('reverseTune').classList.toggle('chosen',!!s.reverseTune);
   $('reverseTune').setAttribute('aria-pressed',String(!!s.reverseTune));
@@ -496,10 +496,19 @@ function renderTrace(data){
  $('traceTitle').textContent=point?point.ch+' · '+point.name:'等待播放';
  $('traceInfo').textContent=chosen?traceTime(chosen.wall)+' · '+chosen.kind+' · 事发前读数':
   v?traceTime(v.wall)+' · '+(v.waiting?'等待数据':'播放采样')+' · 选台后 '+Math.floor(v.age/1000)+' 秒':'等待采样';
- $('pipeInfo').textContent=(v&&v.transfer)||'';
+ const lines=[];
+ if(v){
+  lines.push([v.paceReason,v.slowSeconds>0?'已降速 '+v.slowSeconds.toFixed(1)+' 秒':'',v.constraint,v.transfer].filter(Boolean).join(' · '));
+  if(v.lanes)lines.push('读取 / 调度 / 设置  '+v.active+' / '+v.parallel+' / '+v.lanes+' 路 · 阻塞 '+v.blocked+' · 上个分片写入 '+v.writeMs+' ms',
+   '救援成功 / 失败 / 取消  '+v.rescueWins+' / '+v.rescueFailed+' / '+v.rescueCancelled+' · TS 异常分片 '+v.damaged+' / '+v.checkedTs,
+   '直播窗口 '+v.window.toFixed(1)+' 秒 · 首包 '+v.firstMs+' ms · 连接复用 '+v.reused+' / '+v.requests);
+  lines.push('内存保护 '+['正常','受限','严重'][v.pressure]+(v.free!=null?' · 系统可用 '+v.free+' MiB':'')+(v.trend!=null?' · 余量变化 '+v.trend.toFixed(2)+' 秒/秒':''));
+ }
+ $('pipeInfo').style.whiteSpace='pre-line';
+ $('pipeInfo').textContent=lines.join('\n');
  $('flowInfo').textContent=v&&v.flow!=null?'每秒补充 '+v.flow.toFixed(2)+' 秒可播内容 · '+(v.reserve?'优先补充缓存':v.earlyProtection?'前段保护':'常规策略')+(v.avOffsetMs==null?'':' · 音画偏差 '+v.avOffsetMs.toFixed(0)+' ms'):'';
  const cards=$('health');cards.textContent='';
- for(const [key,label,unit] of [['buffer','当前可播',' 秒'],['target','目标时长',' 秒'],['read','实时读取',' Mbps'],['video','视频码率',' Mbps'],['drops','累计掉帧',' 帧'],['limit','前向上限',' MiB']]){
+ for(const [key,label,unit] of [['buffer','当前可播',' 秒'],['target','目标时长',' 秒'],['read','实时读取',' Mbps'],['video','视频码率',' Mbps'],['drops','累计掉帧',' 帧'],['limit','前向上限',' MiB'],['playSpeed','播放倍速','×'],['network','网络下载',' Mbps'],['effective','有效补流',' Mbps'],['totalRate','估计总码率',' Mbps'],['used','缓存占用',' MiB'],['capacity','容量与窗口估计',' 秒']]){
   const box=document.createElement('div');box.append(text('small',label),text('b',v&&v[key]!=null?(key==='target'&&!v[key]?'关闭':v[key].toFixed(['drops','limit','target'].includes(key)?0:2)+unit):'—'));cards.append(box)
  }
  const canvas=$('plot'),ctx=canvas.getContext('2d'),values=samples.map(p=>p.buffer).filter(Number.isFinite);
@@ -553,7 +562,7 @@ $('saveTrace').onclick=async()=>{
  try{
   const data=await request('{"op":"diagnose","all":true}',false,true);
   const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
-  const a=document.createElement('a');a.href=url;a.download='Lanbo-diagnostics-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)
+  const a=document.createElement('a');a.href=url;a.download='Panda-TV-diagnostics-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)
  }catch(e){toast('导出失败，请稍后重试')}
 };
 </script></html>

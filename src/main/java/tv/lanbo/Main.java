@@ -16,6 +16,13 @@ import java.util.concurrent.*;
 import static tv.lanbo.Playlist.*;
 
 public class Main extends Activity {
+ void pandaMark(TextView text,int size){
+  Drawable icon=getDrawable(R.mipmap.icon);
+  if(icon==null)return;
+  icon.setBounds(0,0,dp(size),dp(size));
+  text.setCompoundDrawables(icon,null,null,null);
+  text.setCompoundDrawablePadding(dp(7));
+ }
  final int mint=0xff51eed4, muted=0xffa4bcd2, navy=0xff081525;
  FrameLayout root;
  SurfaceView surface;
@@ -319,7 +326,7 @@ public class Main extends Activity {
   panel.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff133959,navy,0xff08282f}));
   LinearLayout box=new LinearLayout(this);box.setOrientation(1);
   panel.addView(box,new LinearLayout.LayoutParams(dp(426),-2));
-  TextView brand=label("蓝波直播    /    LANBO   TV",15,mint);brand.setLetterSpacing(.09f);add(box,brand,29,0);
+  TextView brand=label("熊猫TV    /    PANDA   TV",15,mint);brand.setLetterSpacing(.09f);pandaMark(brand,25);add(box,brand,29,0);
   TextView title=label("添加节目源",32,Color.WHITE);title.setTypeface(Typeface.DEFAULT_BOLD);add(box,title,53,6);
   add(box,label("支持 M3U、TXT 频道列表及单路直播地址",15,muted),30,1);
   TextView input=button("输入网址",this::input);add(box,input,49,19);
@@ -445,7 +452,7 @@ public class Main extends Activity {
  void setCacheSeconds(int mode,int seconds){
   if(mode<0||mode>2||seconds<1||seconds>30||seconds==cacheSeconds(mode))return;
   prefs.edit().putInt("reserveSeconds"+mode,seconds).apply();
-  if(mode==cacheMode()&&active&&player!=null&&replaying==null&&pos>=0&&pos<channels.size())play(pos);
+  if(mode==cacheMode()&&active&&player!=null&&replaying==null)player.guard.resizeCache(mode);
  }
  int cacheMiB(int mode){
   if(mode==2&&guide.small&&!guide.tiny&&!guide.tvReserve&&!guide.wideCache)return 48;
@@ -454,8 +461,12 @@ public class Main extends Activity {
  void setCacheMode(int mode){
   if(mode<0||mode>3)throw new IllegalArgumentException();
   if(mode==cacheMode())return;
+  int old=cacheMode();
   prefs.edit().putInt("liveCache",mode).apply();
-  if(active&&player!=null&&replaying==null&&pos>=0&&pos<channels.size())play(pos);
+  if(active&&player!=null&&replaying==null&&pos>=0&&pos<channels.size()){
+   if(old==3||mode==3)play(pos);
+   else player.guard.resizeCache(old);
+  }
  }
  boolean reverseTune(){return prefs.getBoolean("reverseTune",false);}
  void setReverseTune(boolean enabled){

@@ -172,7 +172,7 @@ final class Epg {
  void waitForPlayback(int gen)throws IOException{
   while(a.deferWork()){
    if(!a.active||gen!=generation||Thread.currentThread().isInterrupted())throw new IOException();
-   SystemClock.sleep(300);
+   SystemClock.sleep(a.guide.low?750:400);
   }
  }
  List<List<Show>> fetch(String url,List<Playlist.Channel> channels,int source,int gen,boolean background)throws Exception{

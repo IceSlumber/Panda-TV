@@ -19,34 +19,35 @@ public class TestBufferPolicy {
     box.rendered(t+1400);assert !box.filling&&box.limit(t+1400)<=8;
    }
   }
-  assert BufferPolicy.SEGMENT_OPTIONS.contains("http_persistent=0");
+  assert BufferPolicy.SEGMENT_OPTIONS.contains("http_persistent=1");
   BufferPolicy boxPolicy=new BufferPolicy(true,true,false);
   boxPolicy.reset(0);boxPolicy.heavy=true;
-  assert !boxPolicy.refill(2000,2000,.7,.8,1,false);
-  assert !boxPolicy.refill(3000,3000,2,.8,.5,false);
-  assert !boxPolicy.refill(3000,3000,.5,.8,1.4,false);
-  assert boxPolicy.refill(4000,4000,.9,.8,.98,false);
-  assert boxPolicy.refill(6000,6000,.8,1.9,1.5,true);
-  assert !boxPolicy.refill(8000,8000,1.9,2.5,1.1,true);
+  assert !boxPolicy.pacedRefill(0,2000,2000,.8,1,false);
+  assert !boxPolicy.pacedRefill(0,3000,3000,2.1,.5,false);
+  assert !boxPolicy.pacedRefill(0,3000,3000,.8,1.4,false);
+  assert boxPolicy.pacedRefill(0,4000,4000,.8,.98,false);
+  assert boxPolicy.pacedRefill(0,6000,6000,1.9,1.5,true);
+  assert boxPolicy.pacedRefill(0,8000,8000,2.5,1.1,true);
+  assert !boxPolicy.pacedRefill(0,8000,8000,6,1.1,true);
   boxPolicy.finishRefill(8000,4000);
   assert boxPolicy.refillLeft==36000;
-  assert !boxPolicy.refill(9000,9000,.5,.4,.8,false);
-  assert boxPolicy.refill(12000,12000,.5,.4,.8,false);
+  assert !boxPolicy.pacedRefill(0,9000,9000,.4,.8,false);
+  assert boxPolicy.pacedRefill(0,12000,12000,.4,.8,false);
   boxPolicy.finishRefill(13000,1000);
-  assert !boxPolicy.refill(18000,18000,.5,.4,.8,false);
+  assert boxPolicy.pacedRefill(0,18000,18000,.4,.8,false);
   boxPolicy.reset(14000);
-  assert !boxPolicy.refill(18000,4000,.5,.5,1,false);
+  assert !boxPolicy.pacedRefill(0,18000,4000,.5,1,false);
   boxPolicy.heavy=true;
-  assert boxPolicy.refill(18000,4000,.5,.5,1,false);
+  assert boxPolicy.pacedRefill(0,18000,4000,.5,1,false);
   assert boxPolicy.refillLeft==40000;
   boxPolicy.finishRefill(56000,38000);
-  assert !boxPolicy.refill(60000,46000,.5,.4,.8,false);
+  assert !boxPolicy.pacedRefill(0,60000,46000,.4,.8,false);
   boxPolicy.reset(61000);boxPolicy.heavy=true;
   boxPolicy.trim(62000);
-  assert !boxPolicy.refill(63000,6000,.5,.5,1,true);
+  assert !boxPolicy.pacedRefill(0,63000,6000,.5,1,true);
   BufferPolicy minimal=new BufferPolicy(true,true,true);
   minimal.heavy=true;
-  assert !minimal.refill(4000,4000,.8,.6,.9,false);
+  assert !minimal.pacedRefill(0,4000,4000,.6,.9,false);
   String live="https://example.org/live?key=demo";
   assert BufferPolicy.boundedHttp(live,true,false);
   assert BufferPolicy.boundedHttp("http://example.org/stream",true,false);
@@ -91,7 +92,25 @@ public class TestBufferPolicy {
    b.reset(4200);assert !b.filling;
   }
  }
+ static void checkPacing(){
+  double prior=1;
+  double[] levels={.8,2,5,8,10,15};
+  double[] speeds={.95,.97,.98,.99,1,1};
+  for(int i=0;i<levels.length;i++){
+   prior=BufferPolicy.refillSpeed(30,levels[i],1,1,prior);
+   assert prior==speeds[i];
+  }
+  assert BufferPolicy.refillSpeed(3,3,.9,.9,.97)==1;
+  assert BufferPolicy.refillSpeed(20,3,1.5,1.3,.97)==1;
+  assert BufferPolicy.refillSpeed(20,1.9,1,1,.97)==.97;
+  assert BufferPolicy.refillSpeed(20,4.9,1,1,.98)==.98;
+  assert BufferPolicy.refillSpeed(20,7.9,1,1,.99)==.99;
+  assert BufferPolicy.refillSpeed(20,9.9,1,1,1)==1;
+  assert BufferPolicy.refillSpeed(20,-1,1,1,.97)==1;
+  assert BufferPolicy.refillSpeed(0,1,1,1,.97)==1;
+ }
  public static void main(String[] args){
+  checkPacing();
   BufferPolicy tiny=new BufferPolicy(true,true,true);
   BufferPolicy small=new BufferPolicy(true,true,false);
   BufferPolicy tv=new BufferPolicy(false,true,false);
@@ -177,14 +196,14 @@ public class TestBufferPolicy {
    }
    assert p.budget(10,2,p.limit(10))==new int[]{12,80,80,128}[tier];
    assert p.resumeThreshold(10,2,"0.65").equals("0.65");
-   assert !p.deepRefill(10,500,.5,.5,false);
-   assert !p.deepRefill(10,3000,20,.9,true);
-   assert !p.deepRefill(10,3000,7,1.4,false);
-   assert p.deepRefill(10,3000,7,1.0,false)==(tier>0);
+   assert !p.pacedRefill(2,10,500,.5,.5,false);
+   assert !p.pacedRefill(2,10,3000,20,.9,true);
+   assert !p.pacedRefill(2,10,3000,7,1.4,false);
+   assert p.pacedRefill(2,10,3000,7,1.0,false)==(tier>0);
    p.stress(12);
    if(tier>0)assert p.resumeThreshold(14,2,"1.4").equals("3.0");
    p.trim(100);
-   assert !p.deepRefill(101,3000,7,.9,true);
+   assert !p.pacedRefill(2,101,3000,7,.9,true);
    assert p.budget(101,2,48)<=8&&p.windowSeconds(101,2,4)==4;
    assert p.budget(60101,2,8)==p.presetMiB(2);
   }
