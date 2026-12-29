@@ -40,7 +40,7 @@ final class LanGuard {
   }
  }
  LanGuard(Main app){a=app;}
- boolean option(String key){return a.prefs.getBoolean("lan."+key,!key.equals("peers"));}
+ boolean option(String key){return a.prefs.getBoolean("lan."+key,true);}
  String address()throws Exception{
   ConnectivityManager cm=a.getSystemService(ConnectivityManager.class);
   Network active=cm.getActiveNetwork();

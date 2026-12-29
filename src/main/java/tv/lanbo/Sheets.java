@@ -280,7 +280,7 @@ final class Sheets {
     });slot(line,box,0);
    }
   }
-  a.add(root,label("近期设备探测默认关闭，仅联系近 15 分钟访问过的同网段地址。",12,false),26,2);
+  a.add(root,label("近期设备探测默认开启，仅联系近 15 分钟访问过的同网段地址。",12,false),26,2);
   TextView details=label("",13,false);details.setLineSpacing(dp(3),1);
   ScrollView scroll=new ScrollView(a);scroll.setFocusable(true);scroll.setBackground(a.bg(0xff10273c));
   scroll.setPadding(dp(12),dp(8),dp(12),dp(8));scroll.addView(details);space(root,scroll,6);
