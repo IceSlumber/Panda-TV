@@ -92,7 +92,11 @@ nav{flex-wrap:wrap;gap:4px 12px}nav button{white-space:nowrap}
 <div class="head"><h3 id="channelTitle">当前频道比例</h3><button class="plain" id="follow" onclick="changeLocal(-1)">跟随全局</button></div>
 <div class="rail" id="local"></div><small id="localHint"></small><hr>
 <h3>直播缓存</h3><div class="rail" id="liveCache"><button onclick="send('liveCache','0')">4 路</button><button onclick="send('liveCache','1')">6 路</button><button onclick="send('liveCache','2')">8 路</button><button onclick="send('liveCache','3')">关闭</button></div>
-<small id="cacheHint"></small>
+<div id="secondsPanel" style="margin:14px 0 10px">
+<label for="secondsInput">自定义缓存 · <strong id="secondsValue"></strong></label>
+<input id="secondsInput" type="range" min="1" max="30" step="1" style="width:100%;padding:0;accent-color:#56e1c7" oninput="$('secondsValue').textContent=this.value+' 秒'">
+<div style="display:flex;gap:10px"><button style="flex:1" onclick="send('cacheSeconds',String([10,15,20][state.liveCache]),{cacheMode:state.liveCache})">恢复默认</button><button style="flex:1" onclick="send('cacheSeconds',$('secondsInput').value,{cacheMode:state.liveCache})">保存并应用</button></div>
+</div><small id="cacheHint"></small>
 <details id="liveDetails"><summary>实时可播余量与码率</summary><div id="cacheSlot"></div><small>虚线为目标。纵轴随采样范围变化，读取速度为播放器估算值。</small></details><hr>
 <div class="head"><h3>换台反转</h3><button id="reverseTune" aria-pressed="false" onclick="send('reverseTune',state?.reverseTune?'0':'1')">关</button></div>
 <small>反转遥控器上下键、频道加减键和手机上下滑动。网页上一台、下一台仍按列表顺序。</small><hr>
@@ -359,7 +363,7 @@ async function send(op='status',value='',extra={}){
    const fresh=await request('{"op":"status"}',false);
    if(current!==seq)return;
    // Only repeat absolute settings after an explicit rejection, never a relative action.
-   if(['aspect','mode','guideSave','reverseTune','liveCache'].includes(op)&&fresh.instance){
+   if(['aspect','mode','guideSave','reverseTune','liveCache','cacheSeconds'].includes(op)&&fresh.instance){
     payload.instance=fresh.instance;
     s=await request(JSON.stringify(payload),true)
    }else{queue.length=0;toast(s.error);op='status';s=fresh}
@@ -400,7 +404,12 @@ async function send(op='status',value='',extra={}){
   $('program').textContent=s.replayAt?china(s.replayAt).slice(5,16).replace('T',' ')+'　'+(s.replayTitle||s.stage.slice(5)):pair[0]||'暂无节目单';
   $('next').textContent=s.replayAt?(pair[0]?'正在直播　'+pair[0]:''):pair[1]?'下档　'+pair[1]:'';
   [...$('liveCache').children].forEach((b,i)=>{b.classList.toggle('chosen',i===s.liveCache);b.setAttribute('aria-pressed',String(i===s.liveCache))});
-  $('cacheHint').textContent=s.liveCache===3?'已关闭预读和并行补流，仅保留播放必需缓冲。':'目标 '+[10,15,20][s.liveCache]+' 秒 · 上限 '+[s.cacheBase,s.cachePlus,s.cacheMax][s.liveCache]+' MiB。切换后重载直播，并发和余量受源站、网络和内存限制。';
+  $('secondsPanel').hidden=s.liveCache===3;
+  if(!state||s.liveCache!==state.liveCache||s.cacheSeconds!==state.cacheSeconds||op==='cacheSeconds'){
+   $('secondsInput').value=s.cacheSeconds||[10,15,20][s.liveCache]||1;
+   $('secondsValue').textContent=$('secondsInput').value+' 秒';
+  }
+  $('cacheHint').textContent=s.liveCache===3?'已关闭预读和并行补流，仅保留播放必需缓冲。':'目标 '+(s.cacheSeconds||[10,15,20][s.liveCache])+' 秒 · 上限 '+[s.cacheBase,s.cachePlus,s.cacheMax][s.liveCache]+' MiB。切换后重载直播，并发和余量受源站、网络和内存限制。';
   $('reverseTune').textContent=s.reverseTune?'已开启':'已关闭';
   $('reverseTune').classList.toggle('chosen',!!s.reverseTune);
   $('reverseTune').setAttribute('aria-pressed',String(!!s.reverseTune));

@@ -84,9 +84,30 @@ final class BufferPolicy {
  int safeSamples;
  boolean emergency;
  int dynamicMiB;
+ final boolean tvReserve;
+ int tvBudget;
+ long thresholdMiB,budgetSample=-1;
+ void measuredBudget(int mode,double used,double seconds){
+  if(!tvReserve||reserve(mode)==0)return;
+  int max=presetMiB(mode);
+  // Include packet overhead seen by the demuxer and retain the high water
+  // mark until retune. A short low-bitrate scene should not shrink the queue.
+  if(used>0&&seconds>=5){
+   int observed=8*(int)Math.ceil(used*goal(mode)*1.35/(seconds*8));
+   dynamicMiB=Math.min(max,Math.max(dynamicMiB,observed));
+  }
+  int baseline=mode==0?40:mode==1?48:80;
+  if(budgetSample==lastMemory)return;
+  budgetSample=lastMemory;
+  if(thresholdMiB<=0||emergency){tvBudget=baseline;return;}
+  double occupied=used>=0?used:Math.max(0,seconds)*payload/8388608.;
+  long spare=Math.max(0,availableMiB-thresholdMiB-64);
+  int safe=8*(int)((occupied+spare)/8);
+  tvBudget=Math.min(max,Math.max(baseline,safe));
+ }
  double payload;
  void memory(long now,long free,long threshold,boolean low){
-  lastMemory=now;availableMiB=free;
+  lastMemory=now;availableMiB=free;thresholdMiB=threshold;
   if(threshold<=0)return;
   emergency=free<threshold*3/4;
   if(low||free<threshold){
@@ -104,20 +125,24 @@ final class BufferPolicy {
  void payload(double bits,int mode){
   if(bits<100000||bits>500000000||Double.isNaN(bits)||base==6||reserve(mode)==0)return;
   payload=payload==0?bits:payload*.8+bits*.2;
-  int wanted=4*(int)Math.ceil(payload*reserve(mode)*1.15/33554432.);
+  int wanted=4*(int)Math.ceil(payload*goal(mode)*(tvReserve?1.35:1.15)/33554432.);
   int next=Math.min(presetMiB(mode),Math.max(16,wanted));
-  if(next>dynamicMiB||next<=dynamicMiB-8)dynamicMiB=next;
+  if(next>dynamicMiB||!tvReserve&&next<=dynamicMiB-8)dynamicMiB=next;
  }
  BufferPolicy(boolean small,boolean low,boolean tiny){
   this(small,low,tiny,false);
  }
  BufferPolicy(boolean small,boolean low,boolean tiny,boolean roomForUhd){
+  this(small,low,tiny,roomForUhd,false);
+ }
+ BufferPolicy(boolean small,boolean low,boolean tiny,boolean roomForUhd,boolean tvReserve){
+  this.tvReserve=tvReserve&&!tiny;
   allowExtended=roomForUhd&&!small&&!low&&!tiny;
   base=tiny?6:small?8:low?10:16;
   cap=tiny?8:small?16:24;
   seconds=low?4:6;
  }
- void reset(long now){dynamicMiB=0;payload=0;refillLeft=REFILL_MS;refillAfter=0;refillRuns=0;resetReserve();endWait();filling=heavy=extended=fullSmallWindow=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
+ void reset(long now){budgetSample=-1;tvBudget=0;dynamicMiB=0;payload=0;refillLeft=REFILL_MS;refillAfter=0;refillRuns=0;resetReserve();endWait();filling=heavy=extended=fullSmallWindow=false;rate=measured=0;level=lowSamples=stalls=0;lastStress=now;}
  void trim(long now){trim(now,true);}
  void trim(long now,boolean critical){
   safeSamples=0;filling=false;level=lowSamples=0;
@@ -146,9 +171,12 @@ final class BufferPolicy {
  }
  // Presets raise ceilings, not startup waits. Android memory pressure wins.
  static int lanes(int mode){return mode>=0&&mode<3?4+mode*2:0;}
+ int customSeconds;
+ int goal(int mode){return lanes(mode)==0?0:customSeconds>0?Math.min(30,customSeconds):reserve(mode);}
  static int reserve(int mode){return lanes(mode)*5/2;}
  int presetMiB(int mode){
   if(lanes(mode)==0)return 0;
+  if(tvReserve)return mode==0?80:mode==1?128:160;
   if(mode==0)return base==6?8:base==16?56:40;
   boolean max=mode==2;
   if(base==6)return max?12:10;
@@ -166,10 +194,14 @@ final class BufferPolicy {
    return Math.min(presetMiB(mode),cap);
   }
   if(mode==3)return base;
+  if(tvReserve){
+   int initial=mode==0?40:mode==1?48:80;
+   return Math.min(tvBudget>0?tvBudget:initial,Math.max(initial,dynamicMiB));
+  }
   return Math.max(normal,dynamicMiB>0?dynamicMiB:presetMiB(mode));
  }
  int windowSeconds(long t,int mode,int normal){
-  return mode==3?0:t<criticalUntil?normal:reserve(mode);
+  return t<criticalUntil?Math.min(normal,goal(mode)):goal(mode);
  }
  String resumeThreshold(long t,int mode,String normal){
   if(t<trimUntil||mode==0||stalls==0||base==6)return normal;
@@ -205,7 +237,7 @@ final class BufferPolicy {
  }
  // Keep HLS prefetch while bounding a blocked segment request. FFmpeg
  // socket timeouts are in microseconds. Retry a failed open only once.
- static final String SEGMENT_OPTIONS="http_multiple=1,http_persistent=0,timeout=3000000,rw_timeout=3000000,seg_max_retry=1";
+ static final String SEGMENT_OPTIONS="http_multiple=1,http_persistent=1,timeout=3000000,rw_timeout=3000000,seg_max_retry=1";
  // Limit additional live latency to about 2 seconds per manual tune.
  // Stop as soon as the reserve recovers. A second dip may use the remainder.
  static final long REFILL_MS=40000;
@@ -227,8 +259,8 @@ final class BufferPolicy {
  // live delay over the tune. Return to 1x as soon as the reserve is full.
  boolean deepRefill(long now,long age,double current,double flow,boolean active){
   if(!heavy||base==6||now<trimUntil||age<1500||current<0||flow<0)return false;
-  if(active)return current<reserve(2);
-  return now>=refillAfter&&refillLeft>=3000&&current<reserve(2)-2&&flow<1.18;
+  if(active)return current<goal(2);
+  return now>=refillAfter&&refillLeft>=3000&&current<goal(2)-Math.min(2,goal(2)*.2)&&flow<1.18;
  }
  boolean filling;
  void rendered(long now){

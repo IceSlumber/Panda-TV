@@ -287,6 +287,29 @@ final class Sheets {
    rail.addView(b,new LinearLayout.LayoutParams(0,-1,i==1||i<0?1.5f:1f));
   }
  }
+ void editSeconds(int mode){
+  pad();title(root,"自定义缓存  ·  "+BufferPolicy.lanes(mode)+" 路");
+  TextView value=label("",22,true);value.setGravity(Gravity.CENTER);value.setTextColor(a.mint);
+  a.add(root,value,40,6);
+  SeekBar bar=new SeekBar(a);bar.setMax(29);bar.setKeyProgressIncrement(1);
+  bar.setFocusable(true);bar.setProgressTintList(android.content.res.ColorStateList.valueOf(a.mint));
+  bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   public void onProgressChanged(SeekBar b,int pos,boolean user){value.setText((pos+1)+" 秒");}
+   public void onStartTrackingTouch(SeekBar b){}
+   public void onStopTrackingTouch(SeekBar b){}
+  });
+  int old=a.cacheSeconds(mode);bar.setProgress(old-1);value.setText(old+" 秒");
+  bar.setContentDescription("缓存目标，左右键每次调整一秒");
+  a.add(root,bar,44,0);
+  a.add(root,label("左右键调整 1–30 秒。实际余量受直播窗口、带宽和内存限制。",13,false),36,0);
+  LinearLayout buttons=layout(true);a.add(root,buttons,42,6);
+  slot(buttons,btn("恢复默认 "+BufferPolicy.reserve(mode)+" 秒",()->bar.setProgress(BufferPolicy.reserve(mode)-1)),0);
+  slot(buttons,button(a,"保存并应用",true,()->{
+   a.setCacheSeconds(mode,bar.getProgress()+1);
+   leave();
+  }),8);
+  show(560,252,false);bar.requestFocus();
+ }
  void liveCache(){
   pad();title(root,"直播缓存");
   LinearLayout row=layout(true),choices=layout(false),stats=layout(false);
@@ -296,7 +319,7 @@ final class Sheets {
   TextView focus=null;
   for(int i=0;i<4;i++){
    int mode=i;
-   String line=i==3?"关闭缓存":new String[]{"标准","加大","最大"}[i]+"  ·  "+BufferPolicy.lanes(i)+" 路  ·  "+BufferPolicy.reserve(i)+" 秒";
+   String line=i==3?"关闭缓存":new String[]{"标准","加大","最大"}[i]+"  ·  "+BufferPolicy.lanes(i)+" 路  ·  "+a.cacheSeconds(i)+" 秒";
    boolean chosen=i==a.cacheMode();
    TextView item=button(a,line+(chosen?"  ✓":""),chosen,()->{
     a.setCacheMode(mode);dialog.dismiss();a.toast("已应用直播缓存设置");
@@ -304,6 +327,9 @@ final class Sheets {
    if(chosen)focus=item;
    space(choices,item,i==0?0:6);
   }
+  int selectedMode=a.cacheMode();
+  if(selectedMode!=3)space(choices,btn("自定义秒数  ·  "+a.cacheSeconds(selectedMode)+" 秒  ›",()->
+    child(()->child(parent).liveCache()).editSeconds(selectedMode)),6);
   TextView now=label("",17,true),rates=label("",13,false),scale=label("",12,false);
   now.setTextColor(a.mint);
   a.add(stats,now,28,0);a.add(stats,rates,25,0);
@@ -353,17 +379,19 @@ final class Sheets {
  }
  void performance(){
   pad();title(root,"性能与网络");
-  TextView stats=label("",12,false);a.add(root,stats,178,4);
-  String[] keys={"resilient","reconnect","backupLine","weakHd"};
-  String[] labels={"动态缓冲（低余量短时 0.95×）","直播断流自动恢复","断流后尝试同台备用线路","超高清频繁卡顿时切换同台高清"};
+  TextView stats=label("",12,false);a.add(root,stats,198,4);
+  String[] keys={"resilient","reconnect","backupLine","weakHd","smartLanes","catchUp"};
+  String[] labels={"动态缓冲与弱网降速","直播断流自动恢复","断流后尝试同台备用线路","超高清频繁卡顿时切换同台高清","智能并发调度","直播延迟追赶（需可靠时间戳）"};
+  LinearLayout pair=null;
   for(int i=0;i<keys.length;i++){
-   String key=keys[i];CheckBox box=new CheckBox(a);box.setTextColor(light);box.setText(labels[i]);
-   box.setChecked(a.prefs.getBoolean(key,!key.equals("weakHd")));
+   if(i%2==0){pair=layout(true);a.add(root,pair,36,0);}
+   String key=keys[i];CheckBox box=new CheckBox(a);box.setTextColor(light);box.setText(labels[i]);box.setTextSize(13);
+   box.setChecked(a.prefs.getBoolean(key,!key.equals("weakHd")&&!key.equals("catchUp")));
    box.setOnCheckedChangeListener((v,on)->{
     a.prefs.edit().putBoolean(key,on).apply();
     if(a.player!=null){a.player.guard.apply();if(key.equals("reconnect")&&!on&&a.player.guard.waiting)a.player.guard.stop("已停止重连");}
    });
-   a.add(root,box,33,0);
+   slot(pair,box,0);
   }
   boolean fire=a.cleanup!=null&&TvCleanup.supported(a);
   TextView detail=fire?label(a.cleanup.summary(),12,false):null;

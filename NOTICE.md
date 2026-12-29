@@ -17,6 +17,7 @@ Copyright © 2026 aiyou1124 及蓝波直播贡献者。
 | --- | --- |
 | [mpv-android 2026-09-17](https://github.com/mpv-android/mpv-android/releases/tag/2026-09-17) | JNI 与 ARM 原生库。保留 [MIT 版权声明](src/main/assets/mpv-LICENSE.txt)、[上游依赖许可表](src/main/assets/mpv-licenses.html) 和 [提取说明](src/main/assets/mpv-NOTICE.txt)。上游说明将包含其解码组件的整体应用列为 GPL-3.0-or-later。 |
 | [mpv](https://github.com/mpv-player/mpv) 和 [FFmpeg](https://github.com/FFmpeg/FFmpeg) | 对应原生构建版本及配置见 [mpv-android 构建脚本](https://github.com/mpv-android/mpv-android/tree/2026-09-17/buildscripts)。预览使用 [FFmpeg n9.0 公共头文件](https://github.com/FFmpeg/FFmpeg/tree/n9.0)，保留 [GPLv3](src/main/cpp/include/COPYING.GPLv3) 及 [LGPLv2.1](src/main/cpp/include/COPYING.LGPLv2.1)。本项目的预览实现见 [grid.cpp](src/main/cpp/grid.cpp)。 |
+| [OkHttp 4.12.0](https://github.com/square/okhttp/tree/parent-4.12.0)、[Okio](https://github.com/square/okio)、[Kotlin 标准库](https://github.com/JetBrains/kotlin) | HTTP 连接池及运行时依赖，[Apache License 2.0](docs/licenses/Apache-2.0.txt)。 |
 | [ZXing Core 3.5.3](https://github.com/zxing/zxing/tree/zxing-3.5.3) | 局域网管理二维码，[Apache License 2.0](docs/licenses/Apache-2.0.txt)。 |
 | [Mozilla Rhino 1.7.15](https://github.com/mozilla/rhino/tree/Rhino1_7_15_Release) | 在设备本地执行内置节目匹配脚本。[许可全文](docs/licenses/Rhino-LICENSE.txt)、[NOTICE](docs/licenses/Rhino-NOTICE.txt)、[工具声明](docs/licenses/Rhino-NOTICE-tools.txt)。 |
 | [Gradle Wrapper 8.9](https://github.com/gradle/gradle/tree/v8.9.0) | 构建工具，[Apache License 2.0](docs/licenses/Apache-2.0.txt)。 |

@@ -90,7 +90,7 @@ final class Guide {
  int page,count,cursor;
  volatile boolean visible;
  boolean congested;
- final boolean low,small,tiny,roomForUhd,wideCache;
+ final boolean low,small,tiny,roomForUhd,wideCache,tvReserve;
 
  final int connections;
 
@@ -104,6 +104,7 @@ final class Guide {
   tiny=am.isLowRamDevice()||am.getMemoryClass()<=64||ram.totalMem<=1100L*1024*1024;
   small=tiny||!android.os.Process.is64Bit()||am.isLowRamDevice()||am.getMemoryClass()<=128;
   low=small||television||Runtime.getRuntime().availableProcessors()<=4;
+  tvReserve=television&&!tiny&&ram.totalMem>=1536L*1024*1024;
   wideCache=!tiny&&!ram.lowMemory&&ram.totalMem>=1536L*1024*1024&&ram.availMem-ram.threshold>=128L*1024*1024;
   roomForUhd=!low&&!ram.lowMemory&&ram.totalMem>=4096L*1024*1024&&ram.availMem-ram.threshold>=512L*1024*1024;
   thumbW=tiny?224:small?256:low?320:384;thumbH=thumbW*9/16;

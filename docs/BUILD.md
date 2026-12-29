@@ -6,6 +6,8 @@
 
 使用 JDK 17 或 21，安装 Android SDK Platform 35、Build Tools 36.0.0 和 Platform Tools。设置 `ANDROID_HOME`，或在未提交的 `local.properties` 中设置 `sdk.dir`。项目采用 Gradle Wrapper 8.9 与 Android Gradle Plugin 8.7.3。
 
+首次构建需要从 Maven Central 解析 OkHttp 4.12.0 及其传递依赖。自 v2.9.0 起，三个变体均使用该网络库。
+
 Windows PowerShell 在仓库根目录运行以下命令。Linux 和 macOS 可将 `.\\gradlew.bat` 换为 `./gradlew`。
 
 ```powershell

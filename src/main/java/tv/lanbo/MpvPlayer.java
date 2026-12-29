@@ -70,7 +70,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   opt("demuxer-max-bytes",guard.policy.base+"MiB");
   opt("demuxer-max-back-bytes","0");opt("demuxer-readahead-secs",small?"2":low?"3":"4");
   opt("vd-lavc-threads",low?"2":"3");opt("audio-buffer","0.12");opt("stream-buffer-size","128KiB");
-  opt("audio-pitch-correction","yes");
+  opt("audio-pitch-correction","yes");opt("video-sync","audio");opt("framedrop","vo");
   opt("gapless-audio","weak");opt("demuxer-lavf-probesize",ProbePolicy.bytes(probe,low));
   opt("demuxer-lavf-analyzeduration",ProbePolicy.seconds(probe,low));
   m.init();MPVLib.listener=this;m.observeProperty("paused-for-cache",3);
@@ -100,8 +100,13 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   m.setPropertyString("vo","null");
   m.detachSurface();attached=false;
  }
+ boolean decoderRecovery;
  void load(String url){
+  decoderRecovery=false;
+  String preferred=a.prefs.getBoolean("backupLine",true)&&guard.enabled()?RouteBook.best(a,url,true):null;
+  if(preferred!=null)url=preferred;
   currentUrl=url;guard.begin(url);ui.removeCallbacks(retryMissing);compatibility=missingTracks=false;pending=url;paused=ready=resume=false;buffering=true;info="mpv · 正在载入";
+  guard.alternative=preferred!=null;
   a.show("缓冲中",false);
   if(!hasFocus)hasFocus=audio.requestAudioFocus(focus,AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
   startPending();
@@ -109,8 +114,9 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
  void startPending(){
   if(!attached||pending==null)return;
   stopPipe();ready=false;buffering=true;
-  if(lastMode!=a.mode()){
-   lastMode=a.mode();
+  int requested=decoderRecovery&&a.mode()==2?1:a.mode();
+  if(lastMode!=requested){
+   lastMode=requested;
    m.setPropertyString("hwdec",new String[]{"no","mediacodec-copy","mediacodec,mediacodec-copy"}[lastMode]);
   }
   // Fire TV can expose the uncropped buffer (green padding around SD
@@ -150,7 +156,17 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
 
    bounded=useBound;
   }
-  m.setPropertyString("demuxer-lavf-o",useBound?BufferPolicy.SEGMENT_OPTIONS:"");
+  String path=pending.toLowerCase(java.util.Locale.ROOT).split("[?#]",2)[0];
+  boolean continuous=a.replaying==null&&guard.reconnect()&&(path.startsWith("http://")||path.startsWith("https://"))&&
+    (path.endsWith(".ts")||path.endsWith(".mpegts"))&&!BufferPolicy.archiveOrFile(pending);
+  if(continuous&&!bounded){
+   defaultCurl=m.getPropertyString("curl-enabled");
+   if(defaultCurl!=null)m.setPropertyString("curl-enabled","no");
+   bounded=true;
+  }
+  String options=continuous?"rw_timeout=3000000,reconnect=1,reconnect_streamed=1,reconnect_delay_max=1":
+    useBound?BufferPolicy.SEGMENT_OPTIONS:"";
+  m.setPropertyString("demuxer-lavf-o",options);
   generation++;guard.started();awaitingStart=true;
   counted=false;loadedAt=openedMs=decodeMs=0;
   String url=pending;pending=null;
@@ -160,7 +176,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   }
   directReason="清单探测超时";
   int token=generation;
-  LivePipe session=new LivePipe(url,BufferPolicy.lanes(a.cacheMode()));
+  LivePipe session=new LivePipe(url,BufferPolicy.lanes(a.cacheMode()),a.cacheSeconds(a.cacheMode()));
   session.tune(SystemClock.elapsedRealtime(),guard.policy,false);
   pipe=session;
   Runnable fallback=()->{
@@ -191,7 +207,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   if(closed||!attached||pipe!=null||guard.waiting||guard.stopped||a.replaying!=null||a.cacheMode()==3)return;
   if(paused||!ready||SystemClock.elapsedRealtime()<guard.policy.trimUntil){scheduleProbe();return;}
   int token=generation;
-  LivePipe test=new LivePipe(currentUrl,BufferPolicy.lanes(a.cacheMode()));
+  LivePipe test=new LivePipe(currentUrl,BufferPolicy.lanes(a.cacheMode()),a.cacheSeconds(a.cacheMode()));
   probing=test;
   new Thread(()->{
    boolean supported=false;
@@ -199,7 +215,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
     test.playlist();
     String url=null;
     for(String u:test.routes.values())url=u;
-    java.net.HttpURLConnection c=test.open(url,0,0);
+    StreamHttp c=test.open(url,0,0);
     try{test.verify(c,0,0,-1);supported=true;}finally{test.done(c);}
    }catch(Exception ignored){}finally{test.close();}
    boolean ok=supported;
@@ -233,6 +249,7 @@ final class MpvPlayer implements SurfaceHolder.Callback, MPVLib.Listener {
   ui.post(()->{if(!closed&&token==generation&&!guard.waiting&&!guard.stopped){
    // A cancelled demuxer may still report truncated input during replace.
    if(awaitingStart||loadedAt==0&&SystemClock.elapsedRealtime()-guard.startAt<150)return;
+   if(reason.equals("视频解码异常"))guard.decoderFault=guard.now();
    a.trace.warning(reason);
   }});
  }

@@ -263,6 +263,12 @@ public class Main extends Activity {
    if(!req.optString("channelKey").equals(channelKey))return new org.json.JSONObject().put("error","频道已切换，请重新选择");
    setLocal(Integer.parseInt(v));
   }
+  if(op.equals("cacheSeconds")){
+   int mode=req.optInt("cacheMode",-1);
+   if(mode!=cacheMode()||mode==3||!v.matches("[1-9]|[12][0-9]|30"))
+    return new org.json.JSONObject().put("error","请确认当前档位，目标可设为 1–30 秒");
+   setCacheSeconds(mode,Integer.parseInt(v));
+  }
   if(op.equals("liveCache")){
    if(!v.matches("[0123]"))return new org.json.JSONObject().put("error","无效的缓存档位");
    setCacheMode(Integer.parseInt(v));
@@ -301,7 +307,7 @@ public class Main extends Activity {
   boolean delta=op.equals("status")&&remote!=null&&remote.instance.equals(req.optString("instance"))&&req.optLong("listVersion",-1)==listVersion;
   org.json.JSONObject result=new org.json.JSONObject().put("listVersion",listVersion);
   if(!delta)result.put("epg",pairs).put("channels",names);
-  return result.put("guide",config).put("replayAt",replaying==null?0:replaying.start).put("stage",stage).put("replayTitle",replaying==null?"":replaying.title).put("sources",sources.list(false)).put("activeId",current==null?"":current.id).put("loading",busy||pendingSource!=null).put("epgStatus",epg.summary).put("pos",pos).put("audio",audioInfo()).put("mode",mode()).put("liveCache",cacheMode()).put("cacheBase",cacheMiB(0)).put("cachePlus",cacheMiB(1)).put("cacheMax",cacheMiB(2)).put("reverseTune",reverseTune()).put("aspect",aspect()).put("localAspect",localAspect()).put("channelKey",channelKey).put("message",busy?"正在载入…":message).put("source",sources.label());
+  return result.put("guide",config).put("replayAt",replaying==null?0:replaying.start).put("stage",stage).put("replayTitle",replaying==null?"":replaying.title).put("sources",sources.list(false)).put("activeId",current==null?"":current.id).put("loading",busy||pendingSource!=null).put("epgStatus",epg.summary).put("pos",pos).put("audio",audioInfo()).put("mode",mode()).put("liveCache",cacheMode()).put("cacheSeconds",cacheSeconds(cacheMode())).put("cacheBase",cacheMiB(0)).put("cachePlus",cacheMiB(1)).put("cacheMax",cacheMiB(2)).put("reverseTune",reverseTune()).put("aspect",aspect()).put("localAspect",localAspect()).put("channelKey",channelKey).put("message",busy?"正在载入…":message).put("source",sources.label());
  }
 
  void home(){
@@ -429,9 +435,18 @@ public class Main extends Activity {
   tune(i,url,show);return true;
  }
  int cacheMode(){return Math.max(0,Math.min(3,prefs.getInt("liveCache",0)));}
+ int cacheSeconds(int mode){
+  if(BufferPolicy.lanes(mode)==0)return 0;
+  return Math.max(1,Math.min(30,prefs.getInt("reserveSeconds"+mode,BufferPolicy.reserve(mode))));
+ }
+ void setCacheSeconds(int mode,int seconds){
+  if(mode<0||mode>2||seconds<1||seconds>30||seconds==cacheSeconds(mode))return;
+  prefs.edit().putInt("reserveSeconds"+mode,seconds).apply();
+  if(mode==cacheMode()&&active&&player!=null&&replaying==null&&pos>=0&&pos<channels.size())play(pos);
+ }
  int cacheMiB(int mode){
-  if(mode==2&&guide.small&&!guide.tiny&&!guide.wideCache)return 48;
-  return new BufferPolicy(guide.small,guide.low,guide.tiny,guide.roomForUhd).presetMiB(mode);
+  if(mode==2&&guide.small&&!guide.tiny&&!guide.tvReserve&&!guide.wideCache)return 48;
+  return new BufferPolicy(guide.small,guide.low,guide.tiny,guide.roomForUhd,guide.tvReserve).presetMiB(mode);
  }
  void setCacheMode(int mode){
   if(mode<0||mode>3)throw new IllegalArgumentException();
